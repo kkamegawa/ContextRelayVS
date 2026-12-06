@@ -34,6 +34,8 @@ ContextRelay for Visual Studio is a Visual Studio (2022 / 2026) extension that s
 - **Chat settings** — Tools > Options > ContextRelay > General exposes a non-negative maximum attached-file count (default `5`), active-editor attachment (default off), and streamed responses (default on). Existing settings files remain valid because missing properties use these defaults.
 - **MSAL.NET + WAM authentication** with DPAPI-backed token cache.
 - **TTL + LRU cache** with workspace persistence.
+- **SharePoint Embedded retrieval (opt-in, preview)** — `/embedded <query>` returns text extracts from a configured container type through the Copilot Retrieval API. It is off by default, available only in the Global cloud, never part of `/all`, and billed pay-as-you-go. Configure sources under **Tools > Options > ContextRelay > SharePoint Embedded**; see [docs/tenant_admin_quickstart.md](docs/tenant_admin_quickstart.md).
+- **Single-column tool window** — `Chat`, `Results` and `Pins` tabs with a fixed multi-line composer (Enter sends, Shift+Enter inserts a line break). Answers render as selectable, safe Markdown blocks.
 - **Cross-editor session sharing** — snippets, chat history, and handoff pointers are shared with the VS Code extension via `%LocalAppData%\ContextRelay\shared\`. See [docs/shared-session-schema.md](docs/shared-session-schema.md).
 
 ## Slash commands and sources
@@ -47,6 +49,7 @@ ContextRelay for Visual Studio is a Visual Studio (2022 / 2026) extension that s
 | `/onenote <query>` | OneNote pages |
 | `/task <query>` | Planner tasks and Microsoft To Do tasks |
 | `/connectors <query>` | Microsoft Graph connectors |
+| `/embedded <query>` | One configured SharePoint Embedded container type (suggested only when active; not part of `/all`) |
 | `/all <query>` | All enabled sources |
 | `/ask <instruction>` | Send explicit context (pinned snippets, queued attachments, `#file` mentions, active editor) to Microsoft 365 Copilot and show the answer in the panel; rejected when no explicit context is available |
 | `/workiq <query>` | Send a natural language query to Work IQ (A2A protocol) |
@@ -85,8 +88,12 @@ ContextRelay uses Microsoft Entra delegated permissions through the signed-in Vi
 | OneNote search | `User.Read`, `Notes.Read` |
 | Planner and To Do search (`/task`) | `User.Read`, `Tasks.Read` |
 | Connectors search | `User.Read`, `ExternalItem.Read.All` |
+| SharePoint Embedded retrieval (`/embedded`) | `FileStorageContainer.Selected`, requested with a separate token only when `/embedded` runs |
 
 > Notes:
+>
+> - `/embedded` also needs a container type grant from the owning application, user access to the containers and pay-as-you-go billing. Missing consent affects only `/embedded`.
+> - Pinned Embedded text is stored in the shared store and can be written to handoff documents. Keep `.contextrelay/` out of Git.
 >
 > - Admin consent is commonly required for `ChannelMessage.Read.All` and `ExternalItem.Read.All`.
 > - `/workiq` uses the non-Graph delegated permission `WorkIQAgent.Ask` on `api://workiq.svc.cloud.microsoft`.
@@ -140,6 +147,10 @@ src\ContextRelay.VSExtension\bin\<Configuration>\net8.0-windows10.0.22621.0\Cont
 - Use the checklist in [docs/e2e_checklist.md](docs/e2e_checklist.md).
 - Use the Marketplace/release guide in [docs/marketplace_release.md](docs/marketplace_release.md) when preparing a publishable VSIX.
 - Validate install/load under a Visual Studio Experimental Instance (`/rootsuffix Exp`) before publishing.
+
+## Development tooling
+
+The repository configures the official SharePoint Embedded MCP server, read-only and pinned to one version, for Visual Studio, VS Code, Claude Code, GitHub Copilot CLI and Codex. It needs Node.js, assists development only and is neither shipped in the VSIX nor required at runtime. See [docs/tenant_admin_quickstart.md](docs/tenant_admin_quickstart.md).
 
 ## Architecture
 
