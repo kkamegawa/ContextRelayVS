@@ -150,7 +150,7 @@ src\ContextRelay.VSExtension\bin\<Configuration>\net8.0-windows10.0.22621.0\Cont
 
 ## Development tooling
 
-The repository configures the official SharePoint Embedded MCP server, read-only and pinned to one version, for Visual Studio, VS Code, Claude Code, GitHub Copilot CLI and Codex. It needs Node.js, assists development only and is neither shipped in the VSIX nor required at runtime. See [docs/tenant_admin_quickstart.md](docs/tenant_admin_quickstart.md).
+The repository configures the official SharePoint Embedded MCP server, read-only and pinned to one version, for VS Code, Claude Code, GitHub Copilot CLI and Codex. Visual Studio documents that it reads the same files, but this has not yet been verified in a running Visual Studio. It needs Node.js, assists development only and is neither shipped in the VSIX nor required at runtime. See [docs/tenant_admin_quickstart.md](docs/tenant_admin_quickstart.md).
 
 ## Architecture
 

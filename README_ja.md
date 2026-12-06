@@ -70,7 +70,7 @@ src\ContextRelay.VSExtension\bin\<Configuration>\net8.0-windows10.0.22621.0\Cont
 
 ## 開発支援ツール
 
-リポジトリには、公式の SharePoint Embedded MCP サーバーを読み取り専用かつ固定バージョンで使う設定が、Visual Studio、VS Code、Claude Code、GitHub Copilot CLI、Codex 向けに含まれています。Node.js が必要です。開発支援専用であり、VSIX には同梱せず、実行時の依存関係にもしません。詳細は [docs/tenant_admin_quickstart.md](docs/tenant_admin_quickstart.md) を参照してください。
+リポジトリには、公式の SharePoint Embedded MCP サーバーを読み取り専用かつ固定バージョンで使う設定が、VS Code、Claude Code、GitHub Copilot CLI、Codex 向けに含まれています。Visual Studio も同じファイルを読むと公式ドキュメントに記載されていますが、実際の Visual Studio では未確認です。Node.js が必要です。開発支援専用であり、VSIX には同梱せず、実行時の依存関係にもしません。詳細は [docs/tenant_admin_quickstart.md](docs/tenant_admin_quickstart.md) を参照してください。
 
 ## アーキテクチャ
 

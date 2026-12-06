@@ -192,13 +192,16 @@ public sealed class EmbeddedHostLifecycleTests
 
         // The first shared-source search creates the workspace cache; /embedded runs while it exists.
         await fixture.SubmitAsync("/mail first");
-        await fixture.SubmitAsync("/embedded renewal");
+        var embedded = await fixture.SubmitAsync("/embedded renewal");
+        Assert.Equal(ContextSource.SharePointEmbedded, Assert.Single(Results(embedded)).Source);
+        Assert.Equal(1, fixture.Service.CachedEntryCount);
         await fixture.SubmitAsync("/mail second");
 
         var snapshot = await File.ReadAllTextAsync(fixture.SnapshotPath, TestContext.Current.CancellationToken);
         Assert.Contains("mail-only-title", snapshot, StringComparison.Ordinal);
         Assert.DoesNotContain("embedded-only-extract", snapshot, StringComparison.Ordinal);
-        Assert.DoesNotContain("SharePointEmbedded", snapshot, StringComparison.Ordinal);
+        // Neither a cache key nor item metadata may carry the container type.
+        Assert.DoesNotContain(fixture.Settings.EmbeddedSources[0].ContainerTypeId, snapshot, StringComparison.OrdinalIgnoreCase);
     }
 
     private static string Status(object state) => Assert.IsType<string>(state.GetType().GetProperty("StatusMessage")!.GetValue(state));
