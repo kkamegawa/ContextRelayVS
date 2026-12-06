@@ -88,6 +88,10 @@ internal sealed class ContextRelayHost : IDisposable
     private CancellationTokenSource? activeChatRequestCancellation;
     // Guarded by activeChatRequestSync, so StopGeneration cancels an in-flight /embedded request too.
     private CancellationTokenSource? activeEmbeddedRequestCancellation;
+    // Counts Stop clicks, so one that arrives while a submission still waits for gate or settings,
+    // before there is a request to cancel, is not lost.
+    private int stopRequestCount;
+    private int submissionStopRequestCount;
     private readonly EmbeddedSearchService embeddedSearchService;
     private string? embeddedSettingsFingerprint;
     // The source used by the next /embedded request; Esc in the selector clears it.
@@ -392,9 +396,11 @@ internal sealed class ContextRelayHost : IDisposable
         CancellationToken cancellationToken = default)
     {
         RouteTarget? submittedRoute = null;
+        var stopRequestsAtSubmission = Volatile.Read(ref stopRequestCount);
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            submissionStopRequestCount = stopRequestsAtSubmission;
             var trimmed = input?.Trim() ?? string.Empty;
             var route = SlashCommandRouter.Parse(trimmed);
             submittedRoute = route.Target;
@@ -1461,6 +1467,7 @@ internal sealed class ContextRelayHost : IDisposable
         chatRequestStateMachine.Stop();
         lock (activeChatRequestSync)
         {
+            stopRequestCount++;
             activeChatRequestCancellation?.Cancel();
             activeEmbeddedRequestCancellation?.Cancel();
         }
@@ -2083,6 +2090,13 @@ internal sealed class ContextRelayHost : IDisposable
             ContextRelayAccessToken token;
             try
             {
+                // A Stop clicked before this point must not open a consent prompt.
+                if (Volatile.Read(ref stopRequestCount) != submissionStopRequestCount)
+                {
+                    await requestCancellation.CancelAsync().ConfigureAwait(false);
+                }
+
+                requestCancellation.Token.ThrowIfCancellationRequested();
                 token = await authProvider.Value.GetEmbeddedAccessTokenAsync(authSettings, requestCancellation.Token).ConfigureAwait(false);
             }
             catch (ContextRelayAuthenticationException ex)

@@ -110,6 +110,28 @@ public sealed class EmbeddedHostLifecycleTests
     }
 
     [Fact]
+    public async Task StopBeforeTheRequestStarts_NeverAsksForAToken()
+    {
+        using var fixture = new HostFixture();
+        // Authentication never blocks here, so a lost Stop fails the assertions instead of hanging.
+        fixture.Auth.Release.TrySetResult(true);
+        var gate = (SemaphoreSlim)fixture.GetField("gate")!;
+        await gate.WaitAsync(TestContext.Current.CancellationToken);
+        var pending = fixture.SubmitAsync("/embedded renewal");
+
+        fixture.Invoke("StopGeneration");
+        gate.Release();
+        var state = await pending;
+
+        Assert.False(fixture.Auth.Started.Task.IsCompleted);
+        Assert.Equal(0, fixture.Handler.CallCount);
+        Assert.Contains("stopp", Status(state), StringComparison.OrdinalIgnoreCase);
+
+        // The earlier Stop must not cancel the next submission.
+        Assert.Single(Results(await fixture.SubmitAsync("/embedded renewal")));
+    }
+
+    [Fact]
     public async Task ConsentFailure_ShowsGuidanceAndOtherSourcesKeepWorking()
     {
         using var fixture = new HostFixture();

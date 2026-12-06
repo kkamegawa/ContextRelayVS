@@ -466,7 +466,7 @@ public sealed class SlashCommandSuggestionInteractionTests
     // /embedded never streams, so without its own signal the button would keep reading Send and a
     // click would be ignored as a second submission, leaving no way to stop the request.
     [Fact]
-    public async Task PrimaryAction_WhileAnEmbeddedRequestRuns_ReadsStopAndCancelsIt()
+    public async Task PrimaryAction_WhileAnEmbeddedRequestRuns_ReadsStopAndRoutesTheClickToStop()
     {
         var assembly = LoadBuiltExtensionAssembly();
         var hostType = assembly.GetType("ContextRelay.VSExtension.Services.ContextRelayHost", throwOnError: true)!;
