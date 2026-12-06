@@ -2,6 +2,8 @@
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Xunit;
@@ -124,6 +126,54 @@ public sealed class InProcPackageVsixPackagingTests
 
         var manifestXml = manifest.ToString();
         Assert.DoesNotContain("%CurrentProject%", manifestXml, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuiltVsix_ContainsNoDevelopmentMcpConfiguration()
+    {
+        var vsixPath = BuiltExtensionArtifactLocator.ResolveExtensionArtifactPath("ContextRelay.VSExtension.vsix");
+
+        using var archive = ZipFile.OpenRead(vsixPath);
+
+        // The SharePoint Embedded MCP server only assists development; the extension must not ship or depend on it.
+        var offending = archive.Entries
+            .Select(entry => entry.FullName)
+            .Where(name => Regex.IsMatch(name, @"(^|/)\.?mcp\.json$|spe-mcp|(^|/)\.(codex|vscode|spe-mcp)/", RegexOptions.IgnoreCase))
+            .ToArray();
+        Assert.Empty(offending);
+    }
+
+    [Fact]
+    public void BuiltVsix_ShipsMarkdigForTheOutOfProcessExtensionOnly()
+    {
+        var vsixPath = BuiltExtensionArtifactLocator.ResolveExtensionArtifactPath("ContextRelay.VSExtension.vsix");
+
+        using var archive = ZipFile.OpenRead(vsixPath);
+
+        Assert.Single(archive.Entries, entry => entry.Name.Equals("Markdig.dll", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("Markdig", ReadAssemblyReferences(archive, "ContextRelay.VSExtension.dll"));
+        // The in-proc package loads into devenv, so neither it nor the shared Core assembly may pull Markdig in.
+        Assert.DoesNotContain("Markdig", ReadAssemblyReferences(archive, "ContextRelay.VSExtension.Package.dll"));
+        Assert.DoesNotContain("Markdig", ReadAssemblyReferences(archive, "ContextRelay.Core.dll"));
+    }
+
+    private static string[] ReadAssemblyReferences(ZipArchive archive, string entryName)
+    {
+        var entry = archive.GetEntry(entryName);
+        Assert.True(entry is not null, $"Built VSIX is missing required entry '{entryName}'.");
+
+        using var buffer = new MemoryStream();
+        using (var stream = entry!.Open())
+        {
+            stream.CopyTo(buffer);
+        }
+
+        buffer.Position = 0;
+        using var portableExecutable = new PEReader(buffer);
+        var metadata = portableExecutable.GetMetadataReader();
+        return metadata.AssemblyReferences
+            .Select(handle => metadata.GetString(metadata.GetAssemblyReference(handle).Name))
+            .ToArray();
     }
 
     /// <summary>

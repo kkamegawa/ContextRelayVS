@@ -29,6 +29,8 @@ ContextRelay for Visual Studio は、Visual Studio (2022 / 2026) 上で Microsof
 - ファイル メンションの **添付ファイルの最大数** (既定値 5) は通常のチャットと `/ask` に適用し、`/workiq` は常に最大 5 件の重複しない `#file` メンションを受け付ける。不完全な可能性がある応答にはその旨が表示され、**続きを取得** ボタンで手動継続できる
 - MSAL.NET + WAM 認証と DPAPI ベースのトークンキャッシュ
 - TTL + LRU キャッシュとワークスペース永続化
+- **SharePoint Embedded 検索 (任意、プレビュー)** — `/embedded <query>` は、設定したコンテナー タイプから Copilot Retrieval API でテキストの抽出文を取得する。既定では無効で、Global クラウドのみ対応し、`/all` には含めず、従量課金になる。検索元は **Tools > Options > ContextRelay > SharePoint Embedded** で設定する。専用トークンで `FileStorageContainer.Selected` を要求するため、同意がなくても他の検索元には影響しない。別途、所有アプリによるコンテナー タイプの権限付与、ユーザーのアクセス権、従量課金の設定が必要。ピン留めした抽出文は共有ストアとハンドオフ文書に書き込まれるため、`.contextrelay/` は Git に含めない。設定手順は [docs/tenant_admin_quickstart.md](docs/tenant_admin_quickstart.md) を参照
+- **単一列のツール ウィンドウ** — `チャット` / `検索結果` / `ピン留め` タブと、固定の複数行入力欄 (Enter で送信、Shift+Enter で改行)。回答は選択可能な安全な Markdown ブロックで表示する
 - VS Code 版との **クロスエディタセッション共有** — `%LocalAppData%\ContextRelay\shared\` を介してスニペット/チャット履歴/ハンドオフ文書インデックスを同期。詳細は [docs/shared-session-schema.md](docs/shared-session-schema.md)
 
 ## チャットのコンテキスト・添付・ストリーミング
@@ -65,6 +67,10 @@ src\ContextRelay.VSExtension\bin\<Configuration>\net8.0-windows10.0.22621.0\Cont
 - [docs/e2e_checklist.md](docs/e2e_checklist.md) の手順を使用してください。
 - 公開準備時は [docs/marketplace_release.md](docs/marketplace_release.md) の Marketplace / release 手順も参照してください。
 - 公開前に Visual Studio Experimental Instance (`/rootsuffix Exp`) で読み込み確認を行ってください。
+
+## 開発支援ツール
+
+リポジトリには、公式の SharePoint Embedded MCP サーバーを読み取り専用かつ固定バージョンで使う設定が、VS Code、Claude Code、GitHub Copilot CLI、Codex 向けに含まれています。Visual Studio も同じファイルを読むと公式ドキュメントに記載されていますが、実際の Visual Studio では未確認です。Node.js が必要です。開発支援専用であり、VSIX には同梱せず、実行時の依存関係にもしません。詳細は [docs/tenant_admin_quickstart.md](docs/tenant_admin_quickstart.md) を参照してください。
 
 ## アーキテクチャ
 

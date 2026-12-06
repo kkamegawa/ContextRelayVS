@@ -110,6 +110,28 @@ public sealed class EmbeddedHostLifecycleTests
     }
 
     [Fact]
+    public async Task StopBeforeTheRequestStarts_NeverAsksForAToken()
+    {
+        using var fixture = new HostFixture();
+        // Authentication never blocks here, so a lost Stop fails the assertions instead of hanging.
+        fixture.Auth.Release.TrySetResult(true);
+        var gate = (SemaphoreSlim)fixture.GetField("gate")!;
+        await gate.WaitAsync(TestContext.Current.CancellationToken);
+        var pending = fixture.SubmitAsync("/embedded renewal");
+
+        fixture.Invoke("StopGeneration");
+        gate.Release();
+        var state = await pending;
+
+        Assert.False(fixture.Auth.Started.Task.IsCompleted);
+        Assert.Equal(0, fixture.Handler.CallCount);
+        Assert.Contains("stopp", Status(state), StringComparison.OrdinalIgnoreCase);
+
+        // The earlier Stop must not cancel the next submission.
+        Assert.Single(Results(await fixture.SubmitAsync("/embedded renewal")));
+    }
+
+    [Fact]
     public async Task ConsentFailure_ShowsGuidanceAndOtherSourcesKeepWorking()
     {
         using var fixture = new HostFixture();
@@ -192,13 +214,16 @@ public sealed class EmbeddedHostLifecycleTests
 
         // The first shared-source search creates the workspace cache; /embedded runs while it exists.
         await fixture.SubmitAsync("/mail first");
-        await fixture.SubmitAsync("/embedded renewal");
+        var embedded = await fixture.SubmitAsync("/embedded renewal");
+        Assert.Equal(ContextSource.SharePointEmbedded, Assert.Single(Results(embedded)).Source);
+        Assert.Equal(1, fixture.Service.CachedEntryCount);
         await fixture.SubmitAsync("/mail second");
 
         var snapshot = await File.ReadAllTextAsync(fixture.SnapshotPath, TestContext.Current.CancellationToken);
         Assert.Contains("mail-only-title", snapshot, StringComparison.Ordinal);
         Assert.DoesNotContain("embedded-only-extract", snapshot, StringComparison.Ordinal);
-        Assert.DoesNotContain("SharePointEmbedded", snapshot, StringComparison.Ordinal);
+        // Neither a cache key nor item metadata may carry the container type.
+        Assert.DoesNotContain(fixture.Settings.EmbeddedSources[0].ContainerTypeId, snapshot, StringComparison.OrdinalIgnoreCase);
     }
 
     private static string Status(object state) => Assert.IsType<string>(state.GetType().GetProperty("StatusMessage")!.GetValue(state));

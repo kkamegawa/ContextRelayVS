@@ -71,7 +71,7 @@ public sealed class ContextRelaySettingsStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task UpdateSettings_BothOptionsPagesAndTheHostSavingTogether_LoseNoSettings()
+    public async Task UpdateSettings_ThreeWritersOwningDifferentFields_LoseNoSettings()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         ContextRelaySettingsStore.UpdateSettings(SettingsPath, _ => { });
@@ -83,8 +83,9 @@ public sealed class ContextRelaySettingsStoreTests : IDisposable
             var language = round % 2 == 0 ? "en" : "ja";
             var sourceName = $"Source {round}";
 
-            // One OK click applies the General and the Embedded page while the tool window changes the language.
-            // Each writer changes only the fields it owns, as the pages and the host do.
+            // Models one OK click applying the General and the Embedded page while the tool window changes
+            // the language. This covers the store's read-merge-write only: the page classes live in the
+            // net48 package, which this test project cannot load, so each writer is modelled here.
             await Task.WhenAll(
                 Task.Run(() => ContextRelaySettingsStore.UpdateSettings(SettingsPath, settings =>
                 {
