@@ -264,17 +264,10 @@
             </Setter>
         </Style>
 
+        <!-- Code and tables wrap like other text. A horizontal scroll viewer around them would take the
+             mouse wheel while the pointer is over the block. -->
         <Style x:Key="MonospaceSelectableTextStyle" TargetType="TextBox" BasedOn="{StaticResource SelectableTextStyle}">
-            <Setter Property="TextWrapping" Value="NoWrap" />
             <Setter Property="FontFamily" Value="Consolas, Courier New" />
-        </Style>
-
-        <!-- Code and tables scroll horizontally instead of wrapping. Known limitation: this scroll viewer
-             also takes the mouse wheel while the pointer is over the block. -->
-        <Style x:Key="HorizontalScrollViewerStyle" TargetType="ScrollViewer">
-            <Setter Property="HorizontalScrollBarVisibility" Value="Auto" />
-            <Setter Property="VerticalScrollBarVisibility" Value="Disabled" />
-            <Setter Property="Focusable" Value="False" />
         </Style>
 
         <!-- One flattened Markdown block. Nesting arrives as flags: list depth and quote depth become
@@ -296,15 +289,11 @@
                         <TextBlock Margin="0,0,0,2" Text="{Binding Language}" Style="{StaticResource CardMutedTextStyle}" FontSize="11"
                                    Visibility="{Binding HasLanguage, Converter={StaticResource BoolToVisConverter}}" />
                         <Border Style="{StaticResource SurfaceBorderStyle}" Padding="8,6" CornerRadius="4">
-                            <ScrollViewer Style="{StaticResource HorizontalScrollViewerStyle}">
-                                <TextBox Style="{StaticResource MonospaceSelectableTextStyle}" Text="{Binding Text, Mode=OneWay}" />
-                            </ScrollViewer>
+                            <TextBox Style="{StaticResource MonospaceSelectableTextStyle}" Text="{Binding Text, Mode=OneWay}" />
                         </Border>
                     </StackPanel>
                     <Border Visibility="{Binding IsTable, Converter={StaticResource BoolToVisConverter}}" Style="{StaticResource SurfaceBorderStyle}" Padding="8,6" CornerRadius="4">
-                        <ScrollViewer Style="{StaticResource HorizontalScrollViewerStyle}">
-                            <TextBox Style="{StaticResource MonospaceSelectableTextStyle}" Text="{Binding Text, Mode=OneWay}" />
-                        </ScrollViewer>
+                        <TextBox Style="{StaticResource MonospaceSelectableTextStyle}" Text="{Binding Text, Mode=OneWay}" />
                     </Border>
                     <Border Height="1" Margin="0,6,0,6"
                             Background="{DynamicResource {x:Static colors:EnvironmentColors.ToolWindowBorderBrushKey}}"

@@ -10,6 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ContextRelay.Core.Adapters;
 using ContextRelay.Core.Auth;
+using ContextRelay.Core.Cache;
 using ContextRelay.Core.Chat;
 using ContextRelay.Core.Embedded;
 using ContextRelay.Core.FileContext;
@@ -108,6 +109,103 @@ public sealed class EmbeddedHostLifecycleTests
         Assert.Equal(2, fixture.Handler.CallCount);
     }
 
+    [Fact]
+    public async Task ConsentFailure_ShowsGuidanceAndOtherSourcesKeepWorking()
+    {
+        using var fixture = new HostFixture();
+        fixture.Auth.EmbeddedFailure = new ContextRelayAuthenticationException(
+            ContextRelayAuthenticationErrorCode.EmbeddedConsentRequired,
+            "AADSTS65001 sample consent failure");
+
+        var embedded = await fixture.SubmitAsync("/embedded renewal");
+
+        var status = Status(embedded);
+        Assert.Contains("FileStorageContainer.Selected", status, StringComparison.Ordinal);
+        Assert.Contains("AADSTS65001 sample consent failure", status, StringComparison.Ordinal);
+        Assert.Equal(0, fixture.Handler.CallCount);
+
+        var mail = await fixture.SubmitAsync("/mail renewal");
+
+        Assert.Equal(ContextSource.Mail, Assert.Single(Results(mail)).Source);
+        Assert.Equal(1, fixture.Mail.CallCount);
+    }
+
+    [Fact]
+    public async Task SettingsChange_DropsCachedEmbeddedResponses()
+    {
+        using var fixture = new HostFixture();
+        fixture.Auth.Release.TrySetResult(true);
+        await fixture.SubmitAsync("/embedded renewal");
+        await fixture.SubmitAsync("/embedded renewal");
+        Assert.Equal(1, fixture.Handler.CallCount);
+
+        fixture.Settings.EmbeddedSources[0].Name = "Renamed";
+        var state = await fixture.SubmitAsync("/embedded renewal");
+
+        Assert.Equal(2, fixture.Handler.CallCount);
+        Assert.Equal(ContextSource.SharePointEmbedded, Assert.Single(Results(state)).Source);
+    }
+
+    [Fact]
+    public async Task CloudChange_DropsCachedAndDisplayedEmbeddedResponses()
+    {
+        using var fixture = new HostFixture();
+        fixture.Auth.Release.TrySetResult(true);
+        await fixture.SubmitAsync("/embedded renewal");
+        Assert.Equal(1, fixture.Service.CachedEntryCount);
+
+        fixture.Settings.CloudEnvironment = CloudEnvironment.USGovGCCHigh;
+        var state = await fixture.SubmitAsync("/embedded renewal");
+
+        Assert.Equal(0, fixture.Service.CachedEntryCount);
+        Assert.Empty(Results(state));
+        Assert.Equal(1, fixture.Handler.CallCount);
+    }
+
+    [Fact]
+    public async Task ClearCacheWhileInFlight_DiscardsTheLateResponse()
+    {
+        using var fixture = new HostFixture();
+        fixture.Auth.Release.TrySetResult(true);
+        fixture.Handler.Hold = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending = fixture.SubmitAsync("/embedded renewal");
+        await fixture.Handler.Started.Task.WaitAsync(TestContext.Current.CancellationToken);
+
+        // ClearCacheAsync invalidates before it waits for the gate the pending request holds.
+        var clear = fixture.InvokeAsync("ClearCacheAsync", TestContext.Current.CancellationToken);
+        fixture.Handler.Hold.TrySetResult(true);
+        var searched = await pending;
+        await clear;
+
+        Assert.Empty(Results(searched));
+        Assert.Contains("discard", Status(searched), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, fixture.Service.CachedEntryCount);
+    }
+
+    [Fact]
+    public async Task WorkspaceSnapshot_NeverContainsEmbeddedResponses()
+    {
+        using var fixture = new HostFixture();
+        fixture.Settings.PersistWorkspaceState = true;
+        fixture.EnableWorkspace();
+        fixture.Auth.Release.TrySetResult(true);
+
+        // The first shared-source search creates the workspace cache; /embedded runs while it exists.
+        await fixture.SubmitAsync("/mail first");
+        await fixture.SubmitAsync("/embedded renewal");
+        await fixture.SubmitAsync("/mail second");
+
+        var snapshot = await File.ReadAllTextAsync(fixture.SnapshotPath, TestContext.Current.CancellationToken);
+        Assert.Contains("mail-only-title", snapshot, StringComparison.Ordinal);
+        Assert.DoesNotContain("embedded-only-extract", snapshot, StringComparison.Ordinal);
+        Assert.DoesNotContain("SharePointEmbedded", snapshot, StringComparison.Ordinal);
+    }
+
+    private static string Status(object state) => Assert.IsType<string>(state.GetType().GetProperty("StatusMessage")!.GetValue(state));
+
+    private static IReadOnlyList<ContextItem> Results(object state) =>
+        Assert.IsAssignableFrom<IReadOnlyList<ContextItem>>(state.GetType().GetProperty("SearchResults")!.GetValue(state));
+
     private sealed class HostFixture : IDisposable
     {
         private readonly string root = Path.Combine(Path.GetTempPath(), "ContextRelay-EmbeddedHost-" + Guid.NewGuid().ToString("N"));
@@ -126,7 +224,8 @@ public sealed class EmbeddedHostLifecycleTests
             host = RuntimeHelpers.GetUninitializedObject(hostType);
             var packageType = assembly.GetType("ContextRelay.VSExtension.Services.IContextRelayPackageServices", true)!;
             var package = DispatchProxy.Create(packageType, typeof(PackageProxy));
-            var settings = ((PackageProxy)package).Settings;
+            Package = (PackageProxy)package;
+            var settings = Package.Settings;
             settings.ClientId = "11111111-2222-3333-4444-555555555555";
             settings.EmbeddedEnabled = true;
             settings.EmbeddedSources.Add(new EmbeddedSourceSettings { Name = "Sample", ContainerTypeId = "11111111-2222-3333-4444-555555555555", Enabled = true });
@@ -155,12 +254,23 @@ public sealed class EmbeddedHostLifecycleTests
             SetField("pendingAttachmentsSync", new object());
             SetField("pendingAttachments", new List<ResolvedAttachment>());
             SetField("currentSearchResults", Array.Empty<ContextItem>());
+            SetField("searchCache", new TtlLruCache<string, ContextItem[]>());
+            SetField("adapters", new Dictionary<ContextSource, IContextSearchAdapter> { [ContextSource.Mail] = Mail });
         }
 
         public TestAuth Auth { get; } = new();
         public CountingHandler Handler { get; } = new();
+        public StubMailAdapter Mail { get; } = new();
         public EmbeddedSearchService Service { get; }
         public CancellationTokenSource Disposal { get; } = new();
+        public PackageProxy Package { get; }
+        public ContextRelaySettingsSnapshot Settings => Package.Settings;
+        public string SnapshotPath => Path.Combine(root, "workspace", ".vs", "ContextRelay", "cache.json");
+
+        public void EnableWorkspace() => Package.SolutionRoot = Path.Combine(root, "workspace");
+
+        public Task<object> SubmitAsync(string input) =>
+            InvokeAsync("SubmitQueryAsync", input, null!, TestContext.Current.CancellationToken);
 
         public Task<object> SearchAsync(CancellationToken token) => InvokeAsync("HandleEmbeddedCommandAsync", "/embedded renewal", SlashCommandRouter.Parse("/embedded renewal"), token);
         public object? GetField(string name) => hostType.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(host);
@@ -196,10 +306,12 @@ public sealed class EmbeddedHostLifecycleTests
     {
         public ContextRelaySettingsSnapshot Settings { get; } = new();
 
+        public string? SolutionRoot { get; set; }
+
         protected override object? Invoke(MethodInfo? method, object?[]? args) => method!.Name switch
         {
             "GetSettingsSnapshotAsync" => Task.FromResult(Settings),
-            "GetSolutionRootAsync" => Task.FromResult<string?>(null),
+            "GetSolutionRootAsync" => Task.FromResult(SolutionRoot),
             "GetWorkspaceFilesAsync" => Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>()),
             _ => throw new NotSupportedException(method.Name)
         };
@@ -215,11 +327,15 @@ public sealed class EmbeddedHostLifecycleTests
         public IReadOnlyList<string> GetRequiredScopes(ContextRelayFeatureOptions options) => Array.Empty<string>();
         public Task<ContextRelayAccountInfo?> GetAccountAsync(ContextRelayAuthSettings settings, CancellationToken cancellationToken = default) => Task.FromResult(Account);
         public Task<ContextRelayAccessToken?> TryGetAccessTokenSilentAsync(ContextRelayAuthSettings settings, ContextRelayFeatureOptions options, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<ContextRelayAccessToken> GetAccessTokenAsync(ContextRelayAuthSettings settings, ContextRelayFeatureOptions options, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<ContextRelayAccessToken> GetAccessTokenAsync(ContextRelayAuthSettings settings, ContextRelayFeatureOptions options, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new ContextRelayAccessToken { AccessToken = "shared-token", Account = Account });
         public Task<ContextRelayAccessToken> GetWorkIqAccessTokenAsync(ContextRelayAuthSettings settings, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public ContextRelayAuthenticationException? EmbeddedFailure { get; set; }
 
         public async Task<ContextRelayAccessToken> GetEmbeddedAccessTokenAsync(ContextRelayAuthSettings settings, CancellationToken cancellationToken = default)
         {
+            if (EmbeddedFailure is not null) throw EmbeddedFailure;
             RequestToken = cancellationToken;
             Started.TrySetResult(true);
             if (HonorCancellation) await Release.Task.WaitAsync(cancellationToken);
@@ -231,13 +347,30 @@ public sealed class EmbeddedHostLifecycleTests
     private sealed class CountingHandler : HttpMessageHandler
     {
         public int CallCount { get; private set; }
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        public TaskCompletionSource<bool> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<bool>? Hold { get; set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             CallCount++;
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            Started.TrySetResult(true);
+            if (Hold is not null) await Hold.Task.WaitAsync(cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StringContent("{\"retrievalHits\":[{\"webUrl\":\"https://example.test/document\",\"extracts\":[{\"text\":\"sample\"}],\"resourceMetadata\":{\"title\":\"sample\"}}]}", Encoding.UTF8, "application/json")
-            });
+                Content = new StringContent("{\"retrievalHits\":[{\"webUrl\":\"https://example.test/document\",\"extracts\":[{\"text\":\"embedded-only-extract\"}],\"resourceMetadata\":{\"title\":\"sample\"}}]}", Encoding.UTF8, "application/json")
+            };
+        }
+    }
+
+    private sealed class StubMailAdapter : IContextSearchAdapter
+    {
+        public int CallCount { get; private set; }
+        public ContextSource Source => ContextSource.Mail;
+
+        public Task<IReadOnlyList<ContextItem>> SearchAsync(string accessToken, string query, int maxResults, CancellationToken cancellationToken = default)
+        {
+            CallCount++;
+            return Task.FromResult<IReadOnlyList<ContextItem>>(new[] { new ContextItem { Source = ContextSource.Mail, Title = "mail-only-title" } });
         }
     }
 }
