@@ -55,6 +55,8 @@ internal sealed class ContextRelayWindowViewModel : NotifyPropertyChangedObject,
     private IReadOnlyList<EmbeddedSourceOptionViewModel> embeddedSourceOptions = Array.Empty<EmbeddedSourceOptionViewModel>();
     private bool isBusy;
     private bool isChatRequestActive;
+    // /embedded never streams, so the primary button needs its own signal to offer Stop for it.
+    private bool isEmbeddedRequestActive;
     private bool isCommandPopupOpen;
     private int commandSuggestionWindowStart;
     private string queryText = string.Empty;
@@ -88,7 +90,7 @@ internal sealed class ContextRelayWindowViewModel : NotifyPropertyChangedObject,
         {
             // The composer keeps one primary button so keyboard focus survives the switch
             // between sending and stopping.
-            if (IsStreaming)
+            if (IsStreaming || isEmbeddedRequestActive)
             {
                 host.StopGeneration();
                 return;
@@ -180,10 +182,10 @@ internal sealed class ContextRelayWindowViewModel : NotifyPropertyChangedObject,
 
     /// <summary>
     /// Gets the label of the composer's primary button, which sends a query and becomes the
-    /// stop action while a response is being generated.
+    /// stop action while a response is being generated or an /embedded request is running.
     /// </summary>
     [DataMember]
-    public string PrimaryActionButtonText => isStreaming ? StopGenerationButtonText : SearchButtonText;
+    public string PrimaryActionButtonText => isStreaming || isEmbeddedRequestActive ? StopGenerationButtonText : SearchButtonText;
 
     /// <summary>
     /// Gets a value indicating whether the composer's primary button is enabled. Stopping stays
@@ -814,7 +816,9 @@ internal sealed class ContextRelayWindowViewModel : NotifyPropertyChangedObject,
         if (stoppable)
         {
             isChatRequestActive = true;
+            isEmbeddedRequestActive = SlashCommandRouter.Parse(query.Trim()).Target == RouteTarget.SharePointEmbedded;
             RaiseNotifyPropertyChangedEvent(nameof(IsPrimaryActionEnabled));
+            RaiseNotifyPropertyChangedEvent(nameof(PrimaryActionButtonText));
         }
 
         try
@@ -826,7 +830,9 @@ internal sealed class ContextRelayWindowViewModel : NotifyPropertyChangedObject,
             if (stoppable)
             {
                 isChatRequestActive = false;
+                isEmbeddedRequestActive = false;
                 RaiseNotifyPropertyChangedEvent(nameof(IsPrimaryActionEnabled));
+                RaiseNotifyPropertyChangedEvent(nameof(PrimaryActionButtonText));
             }
         }
     }

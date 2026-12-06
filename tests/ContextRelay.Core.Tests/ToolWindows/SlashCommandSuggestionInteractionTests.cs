@@ -463,6 +463,53 @@ public sealed class SlashCommandSuggestionInteractionTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => execution);
     }
 
+    // /embedded never streams, so without its own signal the button would keep reading Send and a
+    // click would be ignored as a second submission, leaving no way to stop the request.
+    [Fact]
+    public async Task PrimaryAction_WhileAnEmbeddedRequestRuns_ReadsStopAndCancelsIt()
+    {
+        var assembly = LoadBuiltExtensionAssembly();
+        var hostType = assembly.GetType("ContextRelay.VSExtension.Services.ContextRelayHost", throwOnError: true)!;
+        var loggerType = assembly.GetType("ContextRelay.VSExtension.Services.ContextRelayOutputLogger", throwOnError: true)!;
+        var viewModelType = assembly.GetType("ContextRelay.VSExtension.ToolWindows.ContextRelayWindowViewModel", throwOnError: true)!;
+        var host = RuntimeHelpers.GetUninitializedObject(hostType);
+        using var submitGate = new SemaphoreSlim(0, 1);
+        hostType.GetField("logger", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(host, RuntimeHelpers.GetUninitializedObject(loggerType));
+        hostType.GetField("gate", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(host, submitGate);
+        hostType.GetField("draftQuerySync", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(host, new object());
+        hostType.GetField("chatRequestStateMachine", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(host, new ChatRequestStateMachine());
+        hostType.GetField("activeChatRequestSync", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(host, new object());
+        using var embeddedRequest = new CancellationTokenSource();
+        hostType.GetField("activeEmbeddedRequestCancellation", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(host, embeddedRequest);
+
+        var viewModel = Activator.CreateInstance(viewModelType, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new[] { host }, null)!;
+        viewModelType.GetField("queryText", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(viewModel, "/embedded renewal");
+        var primaryText = viewModelType.GetProperty("PrimaryActionButtonText")!;
+        var sendText = (string)primaryText.GetValue(viewModel)!;
+        var command = viewModelType.GetProperty("SearchCommand")!.GetValue(viewModel)!;
+        var execute = command.GetType().GetMethods()
+            .Single(method => method.Name == "ExecuteAsync" && method.GetParameters().Length == 3);
+
+        using var cancellation = new CancellationTokenSource();
+        var submission = (Task)execute.Invoke(command, new object?[] { null, null, cancellation.Token })!;
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while ((string)primaryText.GetValue(viewModel)! == sendText && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+
+        Assert.Equal((string)viewModelType.GetProperty("StopGenerationButtonText")!.GetValue(viewModel)!, primaryText.GetValue(viewModel));
+        Assert.True((bool)viewModelType.GetProperty("IsPrimaryActionEnabled")!.GetValue(viewModel)!);
+
+        await (Task)execute.Invoke(command, new object?[] { null, null, TestContext.Current.CancellationToken })!;
+        Assert.True(embeddedRequest.IsCancellationRequested);
+
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => submission);
+        Assert.Equal(sendText, primaryText.GetValue(viewModel));
+    }
+
     [Fact]
     public async Task PrimaryAction_WhileStreaming_RequestsCancellationInsteadOfSubmitting()
     {
