@@ -59,6 +59,19 @@ public sealed class ToolWindowLayoutTests
         Assert.DoesNotContain("Modifiers=\"Shift\"", xaml, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void EmbeddedXaml_MarkdownBlocksHaveNoScrollViewerThatWouldTakeTheMouseWheel()
+    {
+        var xaml = ReadXaml();
+        var template = Regex.Match(xaml, "<DataTemplate x:Key=\"MarkdownBlockTemplate\">.*?</DataTemplate>", RegexOptions.Singleline);
+
+        Assert.True(template.Success);
+        Assert.DoesNotContain("<ScrollViewer", template.Value, StringComparison.Ordinal);
+        Assert.Equal(2, Regex.Matches(template.Value, "MonospaceSelectableTextStyle").Count);
+        var style = Regex.Match(xaml, "<Style x:Key=\"MonospaceSelectableTextStyle\".*?</Style>", RegexOptions.Singleline);
+        Assert.DoesNotContain("TextWrapping", style.Value, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("https://contoso.sharepoint.com/doc", true)]
     [InlineData("HTTPS://contoso.example/a?b=c", true)]
