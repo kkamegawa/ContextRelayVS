@@ -125,6 +125,39 @@ public sealed class EmbeddedSearchServiceTests
     }
 
     [Fact]
+    public async Task SearchAsync_ResponsesCompletingOutOfOrder_KeepOnlyTheCurrentGeneration()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var older = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var newer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = new SequencedHttpMessageHandler(older.Task, newer.Task);
+        var service = new EmbeddedSearchService(
+            new EmbeddedRetrievalAdapter(new RetrievalClient(new GraphHttpClient(new HttpClient(handler)))),
+            clock);
+        var olderRequest = CreateRequest();
+        var newerRequest = CreateRequest();
+        newerRequest.Query = "termination";
+
+        var olderPending = service.SearchAsync(olderRequest, cancellationToken);
+        await handler.RequestStarted(0).WaitAsync(cancellationToken);
+        service.Invalidate();
+        var newerPending = service.SearchAsync(newerRequest, cancellationToken);
+        await handler.RequestStarted(1).WaitAsync(cancellationToken);
+
+        newer.SetResult(true);
+        var newerOutcome = await newerPending;
+        older.SetResult(true);
+        var olderOutcome = await olderPending;
+
+        Assert.False(newerOutcome.IsStale);
+        Assert.True(service.IsCurrent(newerOutcome.Generation));
+        Assert.True(olderOutcome.IsStale);
+        Assert.Empty(olderOutcome.Items);
+        Assert.Equal(1, service.CachedEntryCount);
+        Assert.True((await service.SearchAsync(newerRequest, cancellationToken)).FromCache);
+    }
+
+    [Fact]
     public async Task SearchAsync_CancelledWhileInFlight_ThrowsAndDoesNotCache()
     {
         var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -233,6 +266,37 @@ public sealed class EmbeddedSearchServiceTests
                 await gate.ConfigureAwait(false);
             }
 
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(ResponseJson, Encoding.UTF8, "application/json")
+            };
+        }
+    }
+
+    /// <summary>Holds each request until its own gate completes, so a test can control the completion order.</summary>
+    private sealed class SequencedHttpMessageHandler : HttpMessageHandler
+    {
+        private readonly Task[] gates;
+        private readonly TaskCompletionSource<bool>[] started;
+        private int callCount;
+
+        public SequencedHttpMessageHandler(params Task[] gates)
+        {
+            this.gates = gates;
+            started = new TaskCompletionSource<bool>[gates.Length];
+            for (var index = 0; index < gates.Length; index++)
+            {
+                started[index] = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+        }
+
+        public Task RequestStarted(int index) => started[index].Task;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var index = Interlocked.Increment(ref callCount) - 1;
+            started[index].TrySetResult(true);
+            await gates[index].ConfigureAwait(false);
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(ResponseJson, Encoding.UTF8, "application/json")
