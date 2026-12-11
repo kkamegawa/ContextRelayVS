@@ -71,6 +71,46 @@ public sealed class ContextRelaySettingsStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task UpdateSettings_BothOptionsPagesAndTheHostSavingTogether_LoseNoSettings()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        ContextRelaySettingsStore.UpdateSettings(SettingsPath, _ => { });
+        const int rounds = 10;
+
+        for (var round = 1; round <= rounds; round++)
+        {
+            var value = round;
+            var language = round % 2 == 0 ? "en" : "ja";
+            var sourceName = $"Source {round}";
+
+            // One OK click applies the General and the Embedded page while the tool window changes the language.
+            // Each writer changes only the fields it owns, as the pages and the host do.
+            await Task.WhenAll(
+                Task.Run(() => ContextRelaySettingsStore.UpdateSettings(SettingsPath, settings =>
+                {
+                    settings.MaxResults = value;
+                    settings.ClientId = $"client-{value}";
+                }), cancellationToken),
+                Task.Run(() => ContextRelaySettingsStore.UpdateSettings(SettingsPath, settings =>
+                {
+                    settings.EmbeddedEnabled = true;
+                    settings.EmbeddedSources = new List<EmbeddedSourceSettings>
+                    {
+                        new() { Name = sourceName, ContainerTypeId = "4a9c1d2e-0b3f-4c5d-8e6f-7a8b9c0d1e2f" }
+                    };
+                }), cancellationToken),
+                Task.Run(() => ContextRelaySettingsStore.UpdateSettings(SettingsPath, settings => settings.UiLanguage = language), cancellationToken));
+
+            Assert.True(ContextRelaySettingsStore.TryLoadSettings(SettingsPath, out var loaded));
+            Assert.Equal(value, loaded.MaxResults);
+            Assert.Equal($"client-{value}", loaded.ClientId);
+            Assert.True(loaded.EmbeddedEnabled);
+            Assert.Equal(sourceName, Assert.Single(loaded.EmbeddedSources).Name);
+            Assert.Equal(language, loaded.UiLanguage);
+        }
+    }
+
+    [Fact]
     public void UpdateSettings_WhenFileIsUnreadable_ThrowsAndLeavesTheFileUnchanged()
     {
         Directory.CreateDirectory(tempDirectory);
