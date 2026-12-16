@@ -66,4 +66,9 @@ Tools > Options > ContextRelay > General の `Chat` カテゴリで次を設定�
 
 ## 検証
 
-[docs/e2e_checklist.md](e2e_checklist.md) で、Options の保存、添付上限、アクティブ エディター添付、コンテキストなし `/ask` の拒否、ストリーミング切り替えを Visual Studio 2022 と Visual Studio 2026 の Experimental Instance で確認します。
+[docs/e2e_checklist.md](e2e_checklist.md) で、Options の保存、添付上限、アクティブ エディター添付、コンテキストなし `/ask` の拒否、ストリーミング切り替えを Visual Studio 2026 18.12 以降の Experimental Instance で確認します。
+
+## 対応環境の変更履歴
+
+- 2026-12-16 — Visual Studio 2022/2026 と .NET 8 の対応を Visual Studio 2026 18.12 以降と Worker/UI の .NET 10 に変更しました。In-process パッケージは .NET Framework 4.8、Core は .NET Standard 2.0 を維持します。指定された .NET と Visual Studio のバージョンに移行し、プロセス境界を維持するための変更です。移行計画の会話で承認されました。
+
