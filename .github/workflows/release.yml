@@ -95,7 +95,7 @@ jobs:
         run: .\build\Invoke-PackageAudit.ps1 -SolutionPath .\ContextRelayVS.sln
 
       - name: Build solution
-        run: dotnet build ContextRelayVS.sln -c Release --no-restore -v minimal
+        run: dotnet build ContextRelayVS.sln -c Release --no-restore -v minimal -m:1 -p:UseSharedCompilation=false
 
       - name: Test core
         run: dotnet test tests\ContextRelay.Core.Tests\ContextRelay.Core.Tests.csproj -c Release --no-build -v minimal
