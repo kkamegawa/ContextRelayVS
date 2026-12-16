@@ -35,6 +35,12 @@ Thumbs.db
 .contextrelay/
 *.lscache
 
+## SharePoint Embedded MCP state (token cache and setup state). It belongs under the
+## user profile; these guard against a client that does not expand "~/" and creates
+## a literal "~" directory, or a state directory placed inside the repository.
+~/
+.spe-mcp/
+
 artifacts/
 TestResults/
 
@@ -44,6 +50,7 @@ build.log
 apm_modules/
 .agents/
 .claude/
-.codex/
+.codex/*
+!.codex/config.toml
 .github/agents/
 .github/skills/

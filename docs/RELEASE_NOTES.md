@@ -1,5 +1,22 @@
 # ContextRelay Options Implementation - Release Notes
 
+## Unreleased: SharePoint Embedded retrieval and tool window update
+
+### Added
+- `/embedded <query>`: opt-in SharePoint Embedded text retrieval (preview, Global cloud only, pay-as-you-go), with a dedicated `FileStorageContainer.Selected` token so missing consent does not affect other sources.
+- **Tools > Options > ContextRelay > SharePoint Embedded** page with source validation.
+- Single-column `Chat` / `Results` / `Pins` tabs, a multi-line composer and selectable safe Markdown answers.
+- Read-only SharePoint Embedded MCP configuration for development clients (not part of the VSIX).
+
+### Changed
+- Settings are saved with a cross-process read-merge-write update, so the Options pages and the tool window no longer overwrite each other.
+- The shared store schema is version 2. **Pins, chat history and the handoff index reset once**; there is no migration.
+
+### Notes
+- Disable the released extension while validating a development build: both use the same settings and shared store.
+- Long code lines and wide tables wrap in a narrow tool window.
+- Embedded extracts can appear in handoff documents; keep `.contextrelay/` out of Git.
+
 ## Overview
 ✅ **Implementation Status: COMPLETE AND READY FOR DEPLOYMENT**
 
