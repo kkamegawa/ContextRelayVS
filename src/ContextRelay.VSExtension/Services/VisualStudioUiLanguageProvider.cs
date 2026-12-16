@@ -3,6 +3,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ContextRelay.VisualStudio;
 using Microsoft.ServiceHub.Framework;
+using Microsoft.VisualStudio.Threading;
 
 namespace ContextRelay.VSExtension.Services;
 
@@ -24,7 +25,8 @@ internal sealed class VisualStudioUiLanguageProvider
 
     private readonly IServiceBroker serviceBroker;
     private readonly ContextRelayOutputLogger logger;
-    private readonly SemaphoreSlim gate = new(1, 1);
+    private readonly ReentrantSemaphore gate = ReentrantSemaphore.Create(
+        1, joinableTaskContext: null, mode: ReentrantSemaphore.ReentrancyMode.NotRecognized);
     private bool initialized;
     private int? locale;
     private DateTime nextRetryUtc = DateTime.MinValue;
@@ -37,8 +39,7 @@ internal sealed class VisualStudioUiLanguageProvider
 
     public async Task<int?> GetUiLocaleAsync(CancellationToken cancellationToken)
     {
-        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        return await gate.ExecuteAsync<int?>(async () =>
         {
             if (initialized)
             {
@@ -102,10 +103,6 @@ internal sealed class VisualStudioUiLanguageProvider
             }
 
             return locale;
-        }
-        finally
-        {
-            gate.Release();
-        }
+        }, cancellationToken).ConfigureAwait(false);
     }
 }

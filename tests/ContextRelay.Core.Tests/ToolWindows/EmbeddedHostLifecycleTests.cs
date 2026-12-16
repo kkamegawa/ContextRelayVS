@@ -23,6 +23,75 @@ using Xunit;
 
 namespace ContextRelay.Core.Tests.ToolWindows;
 
+// The extension is loaded from its build output, so create its gate through the field's type.
+internal sealed class ReflectedHostGate : IDisposable, IAsyncDisposable
+{
+    private TaskCompletionSource<bool>? release;
+    private Task? holding;
+
+    private ReflectedHostGate(Type hostType)
+    {
+        var gateType = hostType.GetField("gate", BindingFlags.Instance | BindingFlags.NonPublic)!.FieldType;
+        var create = Array.Find(gateType.GetMethods(BindingFlags.Public | BindingFlags.Static),
+            method => method.Name == "Create" && method.GetParameters().Length == 3)!;
+        var mode = Enum.Parse(create.GetParameters()[2].ParameterType, "NotRecognized");
+        Value = create.Invoke(null, new object?[] { 1, null, mode })!;
+    }
+
+    public object Value { get; }
+
+    public static ReflectedHostGate Create(Type hostType) => new(hostType);
+
+    public static async Task<ReflectedHostGate> HoldAsync(Type hostType)
+    {
+        var gate = Create(hostType);
+        var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        gate.release = release;
+        try
+        {
+            var execute = gate.Value.GetType().GetMethod("ExecuteAsync", new[] { typeof(Func<Task>), typeof(CancellationToken) })!;
+            Func<Task> hold = async () =>
+            {
+                entered.TrySetResult(true);
+                await release.Task.ConfigureAwait(false);
+            };
+            gate.holding = (Task)execute.Invoke(gate.Value, new object[] { hold, CancellationToken.None })!;
+            var completed = await Task.WhenAny(entered.Task, gate.holding).WaitAsync(TestContext.Current.CancellationToken);
+            if (completed == gate.holding)
+            {
+                await gate.holding;
+                throw new InvalidOperationException("The host gate was released before the test started.");
+            }
+
+            return gate;
+        }
+        catch
+        {
+            await gate.DisposeAsync();
+            throw;
+        }
+    }
+
+    public void Dispose() => ((IDisposable)Value).Dispose();
+
+    public async ValueTask DisposeAsync()
+    {
+        release?.TrySetResult(true);
+        try
+        {
+            if (holding is not null)
+            {
+                await holding.ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            Dispose();
+        }
+    }
+}
+
 [Collection(ContextRelayLocalizedStringsStateCollection.Name)]
 public sealed class EmbeddedHostLifecycleTests
 {
@@ -214,7 +283,7 @@ public sealed class EmbeddedHostLifecycleTests
         private readonly Type stringsType;
         private readonly object originalLanguage;
         private readonly HttpClient http;
-        private readonly SemaphoreSlim gate = new(1, 1);
+        private readonly ReflectedHostGate gate;
         private readonly ChatRequestStateMachine chat = new();
 
         public HostFixture()
@@ -222,6 +291,7 @@ public sealed class EmbeddedHostLifecycleTests
             var assembly = Assembly.LoadFrom(BuiltExtensionArtifactLocator.ResolveExtensionArtifactPath("ContextRelay.VSExtension.dll"));
             hostType = assembly.GetType("ContextRelay.VSExtension.Services.ContextRelayHost", true)!;
             host = RuntimeHelpers.GetUninitializedObject(hostType);
+            gate = ReflectedHostGate.Create(hostType);
             var packageType = assembly.GetType("ContextRelay.VSExtension.Services.IContextRelayPackageServices", true)!;
             var package = DispatchProxy.Create(packageType, typeof(PackageProxy));
             Package = (PackageProxy)package;
@@ -245,7 +315,7 @@ public sealed class EmbeddedHostLifecycleTests
             SetField("sharedStore", store);
             SetField("snippetRepository", new SharedSnippetRepository(store));
             SetField("state", Activator.CreateInstance(assembly.GetType("ContextRelay.VSExtension.Services.ContextRelayHostState", true)!, true)!);
-            SetField("gate", gate);
+            SetField("gate", gate.Value);
             SetField("disposeCancellation", Disposal);
             SetField("activeChatRequestSync", new object());
             SetField("chatRequestStateMachine", chat);
