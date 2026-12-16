@@ -1,7 +1,7 @@
 # Visual Studio Options Registration - Validation Guide
 
 ## Prerequisites
-- Visual Studio 2022 (version 17.9+) or Visual Studio 2026 Insider
+- Visual Studio 2026 (version 18.12 or later)
 - The generated VSIX file: `ContextRelay.VSExtension.vsix`
 
 ## Installation Steps

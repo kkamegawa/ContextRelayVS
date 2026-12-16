@@ -4,7 +4,7 @@ Use this checklist against a Visual Studio Experimental Instance before publishi
 
 ## Prerequisites
 
-- Visual Studio 2022 or Visual Studio 2026 / Insider with the extension installed from `ContextRelay.VSExtension.vsix`
+- Visual Studio 2026 18.12 or later with the extension installed from `ContextRelay.VSExtension.vsix`
 - A test Microsoft 365 tenant with delegated Graph permissions configured for the app registration
 - GitHub Copilot for Visual Studio installed if handoff integration is being checked
 - A solution opened in Visual Studio
@@ -33,7 +33,7 @@ Use this checklist against a Visual Studio Experimental Instance before publishi
 
 ## Theme and visual consistency
 
-1. Repeat this section on Visual Studio 2022 and Visual Studio 2026 / Insider with the Light, Dark, Blue, and High Contrast themes.
+1. Repeat this section on Visual Studio 2026 18.12 and the current supported version with the Light, Dark, Blue, and High Contrast themes.
 2. Confirm the tool window background, panel surfaces, cards, list items, text, and borders use Visual Studio theme resources without default WPF white or black surfaces.
 3. Confirm neutral buttons show distinct rest, pointer-over, pressed, keyboard-focus, and disabled states while the composer's primary button is the only primary action. That one button reads **Send** (送信) while idle and **Stop** (停止) while a response is generating.
 4. Use Tab and Shift+Tab to reach each regular action button, then activate it with Enter and Space. Confirm slash-command suggestion items remain outside the Tab order and continue to follow the query input keyboard behavior. With the suggestion popup closed, confirm Tab moves focus out of the query box to the primary button, including while a response is generating; with the popup open, confirm Tab still applies the selected suggestion.
