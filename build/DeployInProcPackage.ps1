@@ -116,18 +116,18 @@ foreach ($expDir in $expDirs) {
     <Description xml:space="preserve">In-proc VSSDK package for ContextRelay Tools &gt; Options registration.</Description>
   </Metadata>
   <Installation>
-    <InstallationTarget Id="Microsoft.VisualStudio.Enterprise" Version="[17.9,)">
+    <InstallationTarget Id="Microsoft.VisualStudio.Enterprise" Version="[18.12,)">
       <ProductArchitecture>amd64</ProductArchitecture>
     </InstallationTarget>
-    <InstallationTarget Id="Microsoft.VisualStudio.Pro" Version="[17.9,)">
+    <InstallationTarget Id="Microsoft.VisualStudio.Pro" Version="[18.12,)">
       <ProductArchitecture>amd64</ProductArchitecture>
     </InstallationTarget>
-    <InstallationTarget Id="Microsoft.VisualStudio.Community" Version="[17.9,)">
+    <InstallationTarget Id="Microsoft.VisualStudio.Community" Version="[18.12,)">
       <ProductArchitecture>amd64</ProductArchitecture>
     </InstallationTarget>
   </Installation>
   <Prerequisites>
-    <Prerequisite Id="Microsoft.VisualStudio.Component.CoreEditor" Version="[17.9,)" DisplayName="Visual Studio core editor" />
+    <Prerequisite Id="Microsoft.VisualStudio.Component.CoreEditor" Version="[18.0,)" DisplayName="Visual Studio core editor" />
   </Prerequisites>
   <Assets>
     <Asset Type="Microsoft.VisualStudio.VsPackage" Path="ContextRelay.VSExtension.Package.pkgdef" />

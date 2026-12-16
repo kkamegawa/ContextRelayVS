@@ -383,8 +383,8 @@
 
                 // Preserve OOP-only Installation attributes from the synthesized manifest.
                 // The synth Installation declares ExtensionType="VisualStudio.Extensibility"
-                // and contains <DotnetTargetVersions>net8.0</DotnetTargetVersions>. We need
-                // both to keep the OOP host loading the net8 extension; we also need the
+                // and contains <DotnetTargetVersions>net10.0</DotnetTargetVersions>. We need
+                // both to keep the OOP host loading the net10 extension; we also need the
                 // VSSDK side to load the in-proc package, so ExtensionType is rewritten to
                 // the hybrid form used by Microsoft.VisualStudio.Copilot.Testing.UI.
                 XmlElement synthInstallation = synthRoot.ChildNodes
