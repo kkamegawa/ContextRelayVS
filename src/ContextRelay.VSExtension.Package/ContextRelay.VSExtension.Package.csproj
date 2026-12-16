@@ -42,6 +42,7 @@
 	<PackageReference Include="Microsoft.VisualStudio.Shell.15.0" Version="17.14.40264" ExcludeAssets="runtime" />
 	<PackageReference Include="Microsoft.VSSDK.BuildTools" Version="18.12.1606" PrivateAssets="all" GeneratePathProperty="true" />
 	<PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+	<PackageReference Include="System.Net.Http.WinHttpHandler" Version="10.0.16" PrivateAssets="all" />
   </ItemGroup>
   <Import Project="$(PkgMicrosoft_VSSDK_BuildTools)\tools\vssdk\Microsoft.VsSDK.targets" Condition="'$(PkgMicrosoft_VSSDK_BuildTools)' != '' and Exists('$(PkgMicrosoft_VSSDK_BuildTools)\tools\vssdk\Microsoft.VsSDK.targets')" />
   <Import Project="..\..\build\ContextRelay.Build.props" />
