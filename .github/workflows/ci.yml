@@ -28,6 +28,8 @@ jobs:
         shell: pwsh
         run: .\build\Invoke-PackageAudit.ps1 -SolutionPath .\ContextRelayVS.sln
 
+      # Serialize the build: the VSExtension and the net48 in-process package projects both write the
+      # package DLL, and a parallel build fails with a locked-file error when one project holds it open.
       - name: Build solution
         run: dotnet build ContextRelayVS.sln -c Release --no-restore -v minimal -m:1 -p:UseSharedCompilation=false
 
