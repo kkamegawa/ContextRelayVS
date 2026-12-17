@@ -29,7 +29,7 @@
 │                            │                                  │
 │                            ▼ (shared)                        │
 │  ┌──────────────────────────────────────────────────────┐  │
-│  │ Out-of-Process (net8.0) Extension Host               │  │
+│  │ Out-of-Process (net10.0) Extension Host              │  │
 │  │ - ContextRelayVsServices (settings service)          │  │
 │  │ - ContextRelayHost (UI language updates)             │  │
 │  │ - ContextRelayWindowViewModel (tool window)          │  │
@@ -65,7 +65,6 @@
 #### Phase 3: Package Registration ✅
 - [x] Created `ContextRelayOptionsPackage.cs` with:
   - `[PackageRegistration]` attribute
-  - `[InstalledProductRegistration]` attribute
   - `[ProvideOptionPage]` attribute with Unified Settings attributes
   - `[ProvideProfile]` attribute for persistence
 - [x] Set proper GUIDs:
@@ -100,7 +99,7 @@
   - `build/EnableUnifiedSettings.ps1` (sets `IsInUnifiedSettings=1`)
 - [x] Verified VSIX manifest structure:
   - `source.extension.vsixmanifest` with VsPackage asset
-  - Installation targets: VS Community/Pro/Enterprise [17.9,)
+  - Installation targets: VS Community/Pro/Enterprise [18.12,)
   - Architectures: amd64, arm64
   - Publisher/author display name: `kkamegawa`
   - Marketplace Publisher ID (`vs-publish.json`): `KazushiKamegawa`
@@ -165,7 +164,7 @@ src/
 │   └── obj/Debug/net472/
 │       └── ContextRelay.VSExtension.Package.pkgdef (generated)
 ├── ContextRelay.VSExtension/
-│   ├── ContextRelay.VSExtension.csproj (net8.0, Extensibility)
+│   ├── ContextRelay.VSExtension.csproj (net10.0, Extensibility)
 │   ├── source.extension.vsixmanifest (VsPackage asset)
 │   ├── Services/
 │   │   ├── ContextRelaySettingsService.cs (delegate to shared store)
@@ -173,7 +172,7 @@ src/
 │   ├── ToolWindows/
 │   │   ├── ContextRelayWindowViewModel.cs (ApplyState, language change)
 │   │   └── ContextRelayLocalizedStrings.cs (SetUiLanguage)
-│   └── bin/Debug/net8.0-windows10.0.22621.0/
+│   └── bin/Debug/net10.0-windows10.0.22621.0/
 │       └── ContextRelay.VSExtension.vsix (ready for deployment)
 build/
 ├── InjectVsPackageAsset.ps1 (manifest post-processing)
@@ -296,7 +295,7 @@ After installation, verify:
 | In-Proc Package | .NET Framework | 4.8 | `src/ContextRelay.VSExtension.Package/` |
 | Shared Settings | .NET Standard | 2.0 | `src/ContextRelay.Core/Settings/` |
 | VSSDK | Microsoft.VisualStudio.Shell | 15.0 | NuGet |
-| VS Extensibility | Microsoft.VisualStudio.Extensibility | 18.13 | NuGet |
+| VS Extensibility | Microsoft.VisualStudio.Extensibility | 18.12 | NuGet |
 | JSON Serialization | System.Text.Json | Built-in | Runtime |
 | Build Tools | Microsoft.VSSDK.BuildTools | Latest | NuGet |
 
