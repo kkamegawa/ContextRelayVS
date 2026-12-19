@@ -379,7 +379,7 @@ internal sealed class ContextRelayVsServices : IContextRelayPackageServices
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-#pragma warning disable CA1416 // net8.0-windows target — clipboard STA thread is Windows-only
+#pragma warning disable CA1416 // net10.0-windows target — clipboard STA thread is Windows-only
         var completion = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var cancellationRegistration = cancellationToken.Register(
             () => completion.TrySetCanceled(cancellationToken));

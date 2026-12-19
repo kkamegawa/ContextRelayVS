@@ -214,7 +214,7 @@ public sealed class EmbeddedHostLifecycleTests
         private readonly Type stringsType;
         private readonly object originalLanguage;
         private readonly HttpClient http;
-        private readonly SemaphoreSlim gate = new(1, 1);
+        private readonly ReflectedHostGate gate;
         private readonly ChatRequestStateMachine chat = new();
 
         public HostFixture()
@@ -222,6 +222,7 @@ public sealed class EmbeddedHostLifecycleTests
             var assembly = Assembly.LoadFrom(BuiltExtensionArtifactLocator.ResolveExtensionArtifactPath("ContextRelay.VSExtension.dll"));
             hostType = assembly.GetType("ContextRelay.VSExtension.Services.ContextRelayHost", true)!;
             host = RuntimeHelpers.GetUninitializedObject(hostType);
+            gate = ReflectedHostGate.Create(hostType);
             var packageType = assembly.GetType("ContextRelay.VSExtension.Services.IContextRelayPackageServices", true)!;
             var package = DispatchProxy.Create(packageType, typeof(PackageProxy));
             Package = (PackageProxy)package;
@@ -245,7 +246,7 @@ public sealed class EmbeddedHostLifecycleTests
             SetField("sharedStore", store);
             SetField("snippetRepository", new SharedSnippetRepository(store));
             SetField("state", Activator.CreateInstance(assembly.GetType("ContextRelay.VSExtension.Services.ContextRelayHostState", true)!, true)!);
-            SetField("gate", gate);
+            SetField("gate", gate.Value);
             SetField("disposeCancellation", Disposal);
             SetField("activeChatRequestSync", new object());
             SetField("chatRequestStateMachine", chat);

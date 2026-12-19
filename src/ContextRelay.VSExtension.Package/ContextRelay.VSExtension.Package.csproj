@@ -2,8 +2,8 @@
   <PropertyGroup>
 	<TargetFramework>net48</TargetFramework>
 	<UseWPF>true</UseWPF>
-	<VisualStudioVersion Condition="'$(VisualStudioVersion)' == ''">17.0</VisualStudioVersion>
-	<MinimumVisualStudioVersion>17.0</MinimumVisualStudioVersion>
+	<VisualStudioVersion Condition="'$(VisualStudioVersion)' == ''">18.0</VisualStudioVersion>
+	<MinimumVisualStudioVersion>18.12</MinimumVisualStudioVersion>
 	<LangVersion>latest</LangVersion>
 	<Nullable>enable</Nullable>
 	<TreatWarningsAsErrors>true</TreatWarningsAsErrors>
@@ -40,7 +40,8 @@
   <ItemGroup>
 	<PackageReference Include="Community.VisualStudio.Toolkit.17" Version="17.0.551" />
 	<PackageReference Include="MessagePack" Version="3.1.12" />
-	<PackageReference Include="Microsoft.VisualStudio.Shell.15.0" Version="17.14.40264" ExcludeAssets="runtime" />
+	<PackageReference Include="Microsoft.VisualStudio.SDK" Version="18.12.1606" ExcludeAssets="runtime" PrivateAssets="all" />
+	<PackageReference Include="Microsoft.VisualStudio.Shell.15.0" Version="18.12.1603" ExcludeAssets="runtime" />
 	<PackageReference Include="Microsoft.VSSDK.BuildTools" Version="18.12.1606" PrivateAssets="all" GeneratePathProperty="true" />
 	<PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
   </ItemGroup>

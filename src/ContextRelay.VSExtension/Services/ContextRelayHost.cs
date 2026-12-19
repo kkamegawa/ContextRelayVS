@@ -27,6 +27,7 @@ using ContextRelay.Core.Snippets;
 using ContextRelay.Core.Utilities;
 using ContextRelay.VSExtension.ToolWindows;
 using Microsoft.VisualStudio.Extensibility;
+using Microsoft.VisualStudio.Threading;
 
 namespace ContextRelay.VSExtension.Services;
 
@@ -59,7 +60,7 @@ internal sealed class ContextRelayHost : IDisposable
 
     private readonly IContextRelayPackageServices packageServices;
     private readonly ContextRelayOutputLogger logger;
-    private readonly SemaphoreSlim gate = new(1, 1);
+    private readonly ReentrantSemaphore gate = ReentrantSemaphore.Create(1, joinableTaskContext: null, mode: ReentrantSemaphore.ReentrancyMode.NotRecognized);
     private readonly CancellationTokenSource disposeCancellation = new();
     private readonly object draftQuerySync = new();
     private readonly object pendingAttachmentsSync = new();
@@ -164,8 +165,7 @@ internal sealed class ContextRelayHost : IDisposable
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
-        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        await gate.ExecuteAsync(async () =>
         {
             if (initialized)
             {
@@ -175,11 +175,7 @@ internal sealed class ContextRelayHost : IDisposable
             await logger.InitializeAsync(cancellationToken).ConfigureAwait(false);
             initialized = true;
             await RefreshStateCoreAsync(ContextRelayLocalizedStrings.ReadyStatus, GetDraftQueryText(), cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            gate.Release();
-        }
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task ReportToolWindowInitializationFailureAsync(Exception exception, CancellationToken cancellationToken = default)
@@ -188,8 +184,7 @@ internal sealed class ContextRelayHost : IDisposable
 
         logger.LogError("ContextRelay tool window initialization failed.", exception);
 
-        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        await gate.ExecuteAsync(() =>
         {
             state = new ContextRelayHostState
             {
@@ -203,11 +198,8 @@ internal sealed class ContextRelayHost : IDisposable
                 Snippets = state.Snippets,
                 ChatHistory = state.ChatHistory
             };
-        }
-        finally
-        {
-            gate.Release();
-        }
+            return Task.CompletedTask;
+        }, cancellationToken).ConfigureAwait(false);
 
         StateChanged?.Invoke(this, new ContextRelayStateChangedEventArgs(state));
     }
@@ -217,8 +209,7 @@ internal sealed class ContextRelayHost : IDisposable
         var settings = await packageServices.GetSettingsSnapshotAsync().ConfigureAwait(false);
         logger.SetDebugLoggingEnabled(settings.EnableGraphDebugLogging, settings.EnableWorkIqDebugLogging);
 
-        await gate.WaitAsync().ConfigureAwait(false);
-        try
+        await gate.ExecuteAsync(async () =>
         {
             // ContextRelayLocalizedStrings is process-wide static state, and GetSettingsSnapshotAsync
             // above already applied it as a side effect before this call reached gate — a concurrent
@@ -234,11 +225,7 @@ internal sealed class ContextRelayHost : IDisposable
             // Preserve the deferred first account lookup; refresh an already initialized auth session.
             shouldResolveSignedInUser |= authProvider.IsValueCreated;
             await RefreshStateCoreAsync(statusMessage, GetDraftQueryText(), CancellationToken.None).ConfigureAwait(false);
-        }
-        finally
-        {
-            gate.Release();
-        }
+        }, CancellationToken.None).ConfigureAwait(false);
 
         return state;
     }
@@ -247,18 +234,13 @@ internal sealed class ContextRelayHost : IDisposable
     {
         await packageServices.UpdateUiLanguageAsync(uiLanguage, cancellationToken).ConfigureAwait(false);
 
-        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        await gate.ExecuteAsync(async () =>
         {
             // Mirrors GetStateAsync: re-apply under gate so a concurrent caller cannot change the
             // language again before this explicit choice's own rebuild below reads it.
             ContextRelayLocalizedStrings.SetUiLanguage(ContextRelaySettingsStore.NormalizeUiLanguage(uiLanguage));
             await RefreshStateCoreAsync(ContextRelayLocalizedStrings.ReadyStatus, GetDraftQueryText(), cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            gate.Release();
-        }
+        }, cancellationToken).ConfigureAwait(false);
 
         return state;
     }
@@ -392,232 +374,229 @@ internal sealed class ContextRelayHost : IDisposable
         CancellationToken cancellationToken = default)
     {
         RouteTarget? submittedRoute = null;
-        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        return await gate.ExecuteAsync<ContextRelayHostState>(async () =>
         {
-            var trimmed = input?.Trim() ?? string.Empty;
-            var route = SlashCommandRouter.Parse(trimmed);
-            submittedRoute = route.Target;
-            state.QueryText = trimmed;
-            UpdateDraftQueryText(trimmed);
-
-            if (route.Target == RouteTarget.Clear)
-            {
-                chatRequestStateMachine.Clear();
-                await sharedStore.ClearAsync(SharedStoreFileKind.ChatHistory, cancellationToken).ConfigureAwait(false);
-                await snippetRepository.ClearAsync(cancellationToken).ConfigureAwait(false);
-                currentSearchResults = Array.Empty<ContextItem>();
-                lastSearchRoute = null;
-                lastSearchSummary = null;
-                copilotConversationId = null;
-                copilotConversationAssistantItemId = null;
-                workIqContextId = null;
-                return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.ChatAndSnippetsClearedStatus, trimmed, cancellationToken).ConfigureAwait(false);
-            }
-
-            // /embedded has its own pre-validation (activation, source, query length) before IsEmpty,
-            // and its own dedicated token instead of the shared one below.
-            if (route.Target == RouteTarget.SharePointEmbedded)
-            {
-                return await HandleEmbeddedCommandAsync(trimmed, route, cancellationToken).ConfigureAwait(false);
-            }
-
-            if (route.IsEmpty)
-            {
-                return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.TypeQueryStatus, trimmed, cancellationToken).ConfigureAwait(false);
-            }
-
-            var settings = await packageServices.GetSettingsSnapshotAsync(cancellationToken).ConfigureAwait(false);
-            logger.SetDebugLoggingEnabled(settings.EnableGraphDebugLogging, settings.EnableWorkIqDebugLogging);
-            graphClient.BaseUrl = settings.ToAuthSettings().GraphEndpoint;
-            logger.LogDiagnostic(
-                $"SubmitQuery target={route.Target} command={(string.IsNullOrWhiteSpace(route.SlashCommandName) ? "(chat)" : route.SlashCommandName)} " +
-                $"inputLength={trimmed.Length} queryLength={route.Query.Length}");
-            await EnsureCacheReadyAsync(settings, cancellationToken).ConfigureAwait(false);
-            var enabledSources = GetEnabledSources(route, settings);
-            if (enabledSources.Count == 0 &&
-                route.Target != RouteTarget.Ask &&
-                route.Target != RouteTarget.Chat &&
-                route.Target != RouteTarget.WorkIq)
-            {
-                return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.RequestedSourceDisabledStatus, trimmed, cancellationToken).ConfigureAwait(false);
-            }
-
-            var authSettings = settings.ToAuthSettings();
-            shouldResolveSignedInUser = true;
-            var filePrompt = route.Target switch
-            {
-                RouteTarget.Chat => await ResolveFilePromptAsync(trimmed, route.Query, trimmed, settings.ChatMaxAttachedFiles, cancellationToken).ConfigureAwait(false),
-                RouteTarget.Ask => await ResolveFilePromptAsync(route.Query, route.Query, trimmed, settings.ChatMaxAttachedFiles, cancellationToken).ConfigureAwait(false),
-                RouteTarget.WorkIq => await ResolveFilePromptAsync(route.Query, route.Query, trimmed, FileMentionResolver.MaxFileMentions, cancellationToken).ConfigureAwait(false),
-                _ => new FilePromptContext(route.Query, Array.Empty<ResolvedFileMention>())
-            };
-            if (filePrompt is null)
-            {
-                return state;
-            }
-
-            if (route.Target == RouteTarget.WorkIq)
-            {
-                return await HandleWorkIqCommandAsync(trimmed, filePrompt.Prompt, authSettings, settings, filePrompt.Files, cancellationToken).ConfigureAwait(false);
-            }
-
-            // Build and validate the /ask payload before authentication. A request without explicit
-            // context must be rejected locally instead of triggering token acquisition or network work.
-            if (route.Target == RouteTarget.Ask)
-            {
-                if (!settings.EnableChatPreview)
-                {
-                    return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.AskDisabledStatus, trimmed, cancellationToken).ConfigureAwait(false);
-                }
-
-                var (_, askContextPayload) = await BuildSendContextAsync(
-                    filePrompt.Files,
-                    settings,
-                    clientContext,
-                    cancellationToken).ConfigureAwait(false);
-                if (!askContextPayload.HasGroundingContext)
-                {
-                    return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.AskRequiresContextStatus, trimmed, cancellationToken).ConfigureAwait(false);
-                }
-            }
-
-            var featureOptions = settings.ToFeatureOptions();
-            ContextRelayAccessToken token;
             try
             {
-                token = await authProvider.Value.GetAccessTokenAsync(authSettings, featureOptions, cancellationToken).ConfigureAwait(false);
-            }
-            catch (ContextRelayAuthenticationException ex)
-            {
-                logger.LogError("Authentication failed.", ex);
-                return await RefreshStateCoreAsync(ex.Message, trimmed, cancellationToken).ConfigureAwait(false);
-            }
+                var trimmed = input?.Trim() ?? string.Empty;
+                var route = SlashCommandRouter.Parse(trimmed);
+                submittedRoute = route.Target;
+                state.QueryText = trimmed;
+                UpdateDraftQueryText(trimmed);
 
-            ObserveEmbeddedAccount(token.Account);
-
-            if (route.Target == RouteTarget.Chat)
-            {
-                if (!settings.EnableChatPreview)
+                if (route.Target == RouteTarget.Clear)
                 {
-                    return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.ChatPreviewDisabledStatus, trimmed, cancellationToken).ConfigureAwait(false);
+                    chatRequestStateMachine.Clear();
+                    await sharedStore.ClearAsync(SharedStoreFileKind.ChatHistory, cancellationToken).ConfigureAwait(false);
+                    await snippetRepository.ClearAsync(cancellationToken).ConfigureAwait(false);
+                    currentSearchResults = Array.Empty<ContextItem>();
+                    lastSearchRoute = null;
+                    lastSearchSummary = null;
+                    copilotConversationId = null;
+                    copilotConversationAssistantItemId = null;
+                    workIqContextId = null;
+                    return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.ChatAndSnippetsClearedStatus, trimmed, cancellationToken).ConfigureAwait(false);
                 }
 
-                return await HandleChatCommandAsync(
-                    trimmed,
-                    filePrompt.Prompt,
-                    token.AccessToken,
-                    filePrompt.Files,
-                    settings,
-                    clientContext,
-                    cancellationToken).ConfigureAwait(false);
-            }
-
-            if (route.Target == RouteTarget.Ask)
-            {
-                var conversationId = await EnsureCopilotConversationAsync(token.AccessToken, cancellationToken).ConfigureAwait(false);
-                copilotConversationAssistantItemId = null;
-                // The pre-auth payload only guards against context-less requests. Sign-in and conversation
-                // creation can take a while, so re-read attachments at the actual send boundary.
-                var (attachmentSelection, contextPayload) = await BuildSendContextAsync(
-                    filePrompt.Files,
-                    settings,
-                    clientContext,
-                    cancellationToken).ConfigureAwait(false);
-                if (!contextPayload.HasGroundingContext)
+                // /embedded has its own pre-validation (activation, source, query length) before IsEmpty,
+                // and its own dedicated token instead of the shared one below.
+                if (route.Target == RouteTarget.SharePointEmbedded)
                 {
-                    return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.AskRequiresContextStatus, trimmed, cancellationToken).ConfigureAwait(false);
+                    return await HandleEmbeddedCommandAsync(trimmed, route, cancellationToken).ConfigureAwait(false);
                 }
 
-                var requestMessage = AppendGroundingInstruction(filePrompt.Prompt, contextPayload);
-                LogChatPayloadDiagnostics("ask", requestMessage, contextPayload);
-                var includedPendingIds = GetIncludedPendingAttachmentIds(attachmentSelection, contextPayload);
-                var response = await SendCopilotMessageAsync(
-                    token.AccessToken,
-                    conversationId,
-                    requestMessage,
-                    contextPayload.SendOptions,
-                    includedPendingIds,
-                    cancellationToken).ConfigureAwait(false);
-                var reply = response.Text;
-                if (string.IsNullOrWhiteSpace(reply))
+                if (route.IsEmpty)
                 {
-                    throw new InvalidOperationException("Microsoft 365 Copilot returned an empty response.");
+                    return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.TypeQueryStatus, trimmed, cancellationToken).ConfigureAwait(false);
                 }
 
-                var normalizedReply = NormalizeAssistantReplyForDisplay(RouteTarget.Ask, requestMessage, reply);
-                copilotConversationAssistantItemId = await AppendChatHistoryAsync(
-                    filePrompt.Prompt,
-                    normalizedReply,
-                    "ask",
-                    contextPayload.Labels,
-                    cancellationToken,
-                    response.RequestState).ConfigureAwait(false);
-                logger.LogInformation("Handled /ask with Microsoft 365 Copilot.");
-                var includedAttachmentCount = contextPayload.IncludedAttachmentIds.Count;
-                var askStatus = includedAttachmentCount == 0
-                    ? ContextRelayLocalizedStrings.GetAskReplyShownStatus(contextPayload.IncludedPinnedSnippetCount)
-                    : ContextRelayLocalizedStrings.GetAskReplyShownWithContextBreakdownStatus(contextPayload.IncludedPinnedSnippetCount, includedAttachmentCount);
+                var settings = await packageServices.GetSettingsSnapshotAsync(cancellationToken).ConfigureAwait(false);
+                logger.SetDebugLoggingEnabled(settings.EnableGraphDebugLogging, settings.EnableWorkIqDebugLogging);
+                graphClient.BaseUrl = settings.ToAuthSettings().GraphEndpoint;
+                logger.LogDiagnostic(
+                    $"SubmitQuery target={route.Target} command={(string.IsNullOrWhiteSpace(route.SlashCommandName) ? "(chat)" : route.SlashCommandName)} " +
+                    $"inputLength={trimmed.Length} queryLength={route.Query.Length}");
+                await EnsureCacheReadyAsync(settings, cancellationToken).ConfigureAwait(false);
+                var enabledSources = GetEnabledSources(route, settings);
+                if (enabledSources.Count == 0 &&
+                    route.Target != RouteTarget.Ask &&
+                    route.Target != RouteTarget.Chat &&
+                    route.Target != RouteTarget.WorkIq)
+                {
+                    return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.RequestedSourceDisabledStatus, trimmed, cancellationToken).ConfigureAwait(false);
+                }
+
+                var authSettings = settings.ToAuthSettings();
+                shouldResolveSignedInUser = true;
+                var filePrompt = route.Target switch
+                {
+                    RouteTarget.Chat => await ResolveFilePromptAsync(trimmed, route.Query, trimmed, settings.ChatMaxAttachedFiles, cancellationToken).ConfigureAwait(false),
+                    RouteTarget.Ask => await ResolveFilePromptAsync(route.Query, route.Query, trimmed, settings.ChatMaxAttachedFiles, cancellationToken).ConfigureAwait(false),
+                    RouteTarget.WorkIq => await ResolveFilePromptAsync(route.Query, route.Query, trimmed, FileMentionResolver.MaxFileMentions, cancellationToken).ConfigureAwait(false),
+                    _ => new FilePromptContext(route.Query, Array.Empty<ResolvedFileMention>())
+                };
+                if (filePrompt is null)
+                {
+                    return state;
+                }
+
+                if (route.Target == RouteTarget.WorkIq)
+                {
+                    return await HandleWorkIqCommandAsync(trimmed, filePrompt.Prompt, authSettings, settings, filePrompt.Files, cancellationToken).ConfigureAwait(false);
+                }
+
+                // Build and validate the /ask payload before authentication. A request without explicit
+                // context must be rejected locally instead of triggering token acquisition or network work.
+                if (route.Target == RouteTarget.Ask)
+                {
+                    if (!settings.EnableChatPreview)
+                    {
+                        return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.AskDisabledStatus, trimmed, cancellationToken).ConfigureAwait(false);
+                    }
+
+                    var (_, askContextPayload) = await BuildSendContextAsync(
+                        filePrompt.Files,
+                        settings,
+                        clientContext,
+                        cancellationToken).ConfigureAwait(false);
+                    if (!askContextPayload.HasGroundingContext)
+                    {
+                        return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.AskRequiresContextStatus, trimmed, cancellationToken).ConfigureAwait(false);
+                    }
+                }
+
+                var featureOptions = settings.ToFeatureOptions();
+                ContextRelayAccessToken token;
+                try
+                {
+                    token = await authProvider.Value.GetAccessTokenAsync(authSettings, featureOptions, cancellationToken).ConfigureAwait(false);
+                }
+                catch (ContextRelayAuthenticationException ex)
+                {
+                    logger.LogError("Authentication failed.", ex);
+                    return await RefreshStateCoreAsync(ex.Message, trimmed, cancellationToken).ConfigureAwait(false);
+                }
+
+                ObserveEmbeddedAccount(token.Account);
+
+                if (route.Target == RouteTarget.Chat)
+                {
+                    if (!settings.EnableChatPreview)
+                    {
+                        return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.ChatPreviewDisabledStatus, trimmed, cancellationToken).ConfigureAwait(false);
+                    }
+
+                    return await HandleChatCommandAsync(
+                        trimmed,
+                        filePrompt.Prompt,
+                        token.AccessToken,
+                        filePrompt.Files,
+                        settings,
+                        clientContext,
+                        cancellationToken).ConfigureAwait(false);
+                }
+
+                if (route.Target == RouteTarget.Ask)
+                {
+                    var conversationId = await EnsureCopilotConversationAsync(token.AccessToken, cancellationToken).ConfigureAwait(false);
+                    copilotConversationAssistantItemId = null;
+                    // The pre-auth payload only guards against context-less requests. Sign-in and conversation
+                    // creation can take a while, so re-read attachments at the actual send boundary.
+                    var (attachmentSelection, contextPayload) = await BuildSendContextAsync(
+                        filePrompt.Files,
+                        settings,
+                        clientContext,
+                        cancellationToken).ConfigureAwait(false);
+                    if (!contextPayload.HasGroundingContext)
+                    {
+                        return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.AskRequiresContextStatus, trimmed, cancellationToken).ConfigureAwait(false);
+                    }
+
+                    var requestMessage = AppendGroundingInstruction(filePrompt.Prompt, contextPayload);
+                    LogChatPayloadDiagnostics("ask", requestMessage, contextPayload);
+                    var includedPendingIds = GetIncludedPendingAttachmentIds(attachmentSelection, contextPayload);
+                    var response = await SendCopilotMessageAsync(
+                        token.AccessToken,
+                        conversationId,
+                        requestMessage,
+                        contextPayload.SendOptions,
+                        includedPendingIds,
+                        cancellationToken).ConfigureAwait(false);
+                    var reply = response.Text;
+                    if (string.IsNullOrWhiteSpace(reply))
+                    {
+                        throw new InvalidOperationException("Microsoft 365 Copilot returned an empty response.");
+                    }
+
+                    var normalizedReply = NormalizeAssistantReplyForDisplay(RouteTarget.Ask, requestMessage, reply);
+                    copilotConversationAssistantItemId = await AppendChatHistoryAsync(
+                        filePrompt.Prompt,
+                        normalizedReply,
+                        "ask",
+                        contextPayload.Labels,
+                        cancellationToken,
+                        response.RequestState).ConfigureAwait(false);
+                    logger.LogInformation("Handled /ask with Microsoft 365 Copilot.");
+                    var includedAttachmentCount = contextPayload.IncludedAttachmentIds.Count;
+                    var askStatus = includedAttachmentCount == 0
+                        ? ContextRelayLocalizedStrings.GetAskReplyShownStatus(contextPayload.IncludedPinnedSnippetCount)
+                        : ContextRelayLocalizedStrings.GetAskReplyShownWithContextBreakdownStatus(contextPayload.IncludedPinnedSnippetCount, includedAttachmentCount);
+                    return await RefreshStateCoreAsync(
+                        AddCopilotIntegrityWarningIfNeeded(askStatus),
+                        trimmed,
+                        cancellationToken).ConfigureAwait(false);
+                }
+
+                var tasks = enabledSources
+                    .Select(source => SearchSourceAsync(source, token.AccessToken, route.Query, settings.MaxResults, settings.CacheTtlSeconds, cancellationToken))
+                    .ToArray();
+                var results = (await Task.WhenAll(tasks).ConfigureAwait(false))
+                    .SelectMany(items => items)
+                    .OrderByDescending(item => ParseTimestamp(item.Timestamp))
+                    .ThenBy(item => item.Source)
+                    .Take(settings.MaxResults * Math.Max(1, enabledSources.Count))
+                    .ToArray();
+
+                currentSearchResults = results;
+                lastSearchRoute = route;
+                // RefreshStateCoreAsync rebuilds lastSearchSummary from lastSearchRoute/currentSearchResults
+                // below, in the current UI language, under the same gate hold as this assignment.
+                await AppendSearchHistoryAsync(trimmed, results, cancellationToken).ConfigureAwait(false);
+                await PersistCacheIfNeededAsync(settings, cancellationToken).ConfigureAwait(false);
+                logger.LogInformation($"Search completed with {results.Length} result(s).");
                 return await RefreshStateCoreAsync(
-                    AddCopilotIntegrityWarningIfNeeded(askStatus),
+                    results.Length == 0
+                        ? ContextRelayLocalizedStrings.NoResultsFoundStatus
+                        : ContextRelayLocalizedStrings.GetFoundResultsStatus(results.Length),
                     trimmed,
                     cancellationToken).ConfigureAwait(false);
             }
-
-            var tasks = enabledSources
-                .Select(source => SearchSourceAsync(source, token.AccessToken, route.Query, settings.MaxResults, settings.CacheTtlSeconds, cancellationToken))
-                .ToArray();
-            var results = (await Task.WhenAll(tasks).ConfigureAwait(false))
-                .SelectMany(items => items)
-                .OrderByDescending(item => ParseTimestamp(item.Timestamp))
-                .ThenBy(item => item.Source)
-                .Take(settings.MaxResults * Math.Max(1, enabledSources.Count))
-                .ToArray();
-
-            currentSearchResults = results;
-            lastSearchRoute = route;
-            // RefreshStateCoreAsync rebuilds lastSearchSummary from lastSearchRoute/currentSearchResults
-            // below, in the current UI language, under the same gate hold as this assignment.
-            await AppendSearchHistoryAsync(trimmed, results, cancellationToken).ConfigureAwait(false);
-            await PersistCacheIfNeededAsync(settings, cancellationToken).ConfigureAwait(false);
-            logger.LogInformation($"Search completed with {results.Length} result(s).");
-            return await RefreshStateCoreAsync(
-                results.Length == 0
-                    ? ContextRelayLocalizedStrings.NoResultsFoundStatus
-                    : ContextRelayLocalizedStrings.GetFoundResultsStatus(results.Length),
-                trimmed,
-                cancellationToken).ConfigureAwait(false);
-        }
-        catch (ChatGenerationStoppedException)
-        {
-            logger.LogInformation("Microsoft 365 Copilot response generation was stopped by the user.");
-            return await RefreshStateCoreAsync(
-                ContextRelayLocalizedStrings.ChatResponseCancelledStatus,
-                input?.Trim() ?? string.Empty,
-                cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || disposeCancellation.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            logger.LogError("Search execution failed.", ex);
-            var statusMessage = submittedRoute is RouteTarget.Chat or RouteTarget.Ask
-                ? ContextRelayLocalizedStrings.GetChatResponseFailedStatus(ex.Message)
-                : ex.Message;
-            return await RefreshStateCoreAsync(statusMessage, input?.Trim() ?? string.Empty, cancellationToken, isError: true).ConfigureAwait(false);
-        }
-        finally
-        {
-            gate.Release();
-        }
+            catch (ChatGenerationStoppedException)
+            {
+                logger.LogInformation("Microsoft 365 Copilot response generation was stopped by the user.");
+                return await RefreshStateCoreAsync(
+                    ContextRelayLocalizedStrings.ChatResponseCancelledStatus,
+                    input?.Trim() ?? string.Empty,
+                    cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || disposeCancellation.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                logger.LogError("Search execution failed.", ex);
+                var statusMessage = submittedRoute is RouteTarget.Chat or RouteTarget.Ask
+                    ? ContextRelayLocalizedStrings.GetChatResponseFailedStatus(ex.Message)
+                    : ex.Message;
+                return await RefreshStateCoreAsync(statusMessage, input?.Trim() ?? string.Empty, cancellationToken, isError: true).ConfigureAwait(false);
+            }
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<ContextRelayHostState> PinSnippetAsync(ContextItem item, CancellationToken cancellationToken = default)
     {
-        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        return await gate.ExecuteAsync<ContextRelayHostState>(async () =>
         {
             var existing = await snippetRepository.GetAllAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
             var itemKey = ContextItemKeys.Build(item);
@@ -667,11 +646,7 @@ internal sealed class ContextRelayHost : IDisposable
                     : ContextRelayLocalizedStrings.ResultPinnedStatus,
                 GetDraftQueryText(),
                 cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            gate.Release();
-        }
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task CopyResultToClipboardAsync(ContextItem item, CancellationToken cancellationToken = default)
@@ -682,8 +657,7 @@ internal sealed class ContextRelayHost : IDisposable
 
     public async Task AppendResultToHandoffAsync(ContextItem item, CancellationToken cancellationToken = default)
     {
-        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        await gate.ExecuteAsync(async () =>
         {
             var handoffContext = await TryEnsureHandoffDocPathAsync(cancellationToken).ConfigureAwait(false);
             if (handoffContext is null)
@@ -697,46 +671,31 @@ internal sealed class ContextRelayHost : IDisposable
             var excerpt = BuildHandoffExcerpt(hydrated.Item);
             await AppendMarkdownToFileAsync(handoffPath, excerpt, cancellationToken).ConfigureAwait(false);
             await RefreshStateCoreAsync(ContextRelayLocalizedStrings.AppendedToHandoffStatus, GetDraftQueryText(), cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            gate.Release();
-        }
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<ContextRelayHostState> DeleteSnippetAsync(string id, CancellationToken cancellationToken = default)
     {
-        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        return await gate.ExecuteAsync<ContextRelayHostState>(async () =>
         {
             await snippetRepository.DeleteAsync(id, cancellationToken).ConfigureAwait(false);
             return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.SnippetRemovedStatus, GetDraftQueryText(), cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            gate.Release();
-        }
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<ContextRelayHostState> ClearSnippetsAsync(CancellationToken cancellationToken = default)
     {
-        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        return await gate.ExecuteAsync<ContextRelayHostState>(async () =>
         {
             await snippetRepository.ClearAsync(cancellationToken).ConfigureAwait(false);
             return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.SnippetsClearedStatus, GetDraftQueryText(), cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            gate.Release();
-        }
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<ContextRelayHostState> ClearChatAsync(CancellationToken cancellationToken = default)
     {
         chatRequestStateMachine.Clear();
-        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        return await gate.ExecuteAsync<ContextRelayHostState>(async () =>
         {
             await sharedStore.ClearAsync(SharedStoreFileKind.ChatHistory, cancellationToken).ConfigureAwait(false);
             currentSearchResults = Array.Empty<ContextItem>();
@@ -746,11 +705,7 @@ internal sealed class ContextRelayHost : IDisposable
             copilotConversationAssistantItemId = null;
             workIqContextId = null;
             return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.ChatHistoryClearedStatus, GetDraftQueryText(), cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            gate.Release();
-        }
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<ContextRelayHostState> ClearCacheAsync(CancellationToken cancellationToken = default)
@@ -758,8 +713,7 @@ internal sealed class ContextRelayHost : IDisposable
         // Invalidate before waiting for gate: an in-flight /embedded request holds gate and must see the
         // new generation when its response arrives, so it is neither cached nor shown.
         embeddedSearchService.Invalidate();
-        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        return await gate.ExecuteAsync<ContextRelayHostState>(async () =>
         {
             searchCache.Clear();
             StripEmbeddedResults();
@@ -768,11 +722,7 @@ internal sealed class ContextRelayHost : IDisposable
             await PersistCacheIfNeededAsync(settings, cancellationToken).ConfigureAwait(false);
             logger.LogInformation("Search cache cleared.");
             return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.SearchCacheClearedStatus, GetDraftQueryText(), cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            gate.Release();
-        }
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<ContextRelayHostState> AddFilesToQueryAsync(CancellationToken cancellationToken = default)
@@ -849,8 +799,7 @@ internal sealed class ContextRelayHost : IDisposable
 
     public async Task<ContextRelayHostState> GenerateHandoffAsync(CancellationToken cancellationToken = default)
     {
-        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        return await gate.ExecuteAsync<ContextRelayHostState>(async () =>
         {
             var handoffContext = await TryEnsureHandoffDocsAsync(cancellationToken).ConfigureAwait(false);
             if (handoffContext is null)
@@ -861,11 +810,7 @@ internal sealed class ContextRelayHost : IDisposable
             var result = handoffContext.Value.GenerationResult;
             logger.LogInformation($"Generated handoff docs in '{result.OutputDirectory}'.");
             return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.GetHandoffUpdatedStatus(result.WrittenFiles.Count), GetDraftQueryText(), cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            gate.Release();
-        }
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task CopyHandoffPromptAsync(CancellationToken cancellationToken = default)
@@ -913,104 +858,102 @@ internal sealed class ContextRelayHost : IDisposable
 
     public async Task ContinueAssistantResponseAsync(string itemId, string existingText, CancellationToken cancellationToken = default)
     {
-        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        await gate.ExecuteAsync(async () =>
         {
-            if (string.IsNullOrWhiteSpace(copilotConversationId))
+            try
             {
-                await RefreshStateCoreAsync(ContextRelayLocalizedStrings.AssistantContinuationUnavailableStatus, GetDraftQueryText(), cancellationToken).ConfigureAwait(false);
-                return;
+                if (string.IsNullOrWhiteSpace(copilotConversationId))
+                {
+                    await RefreshStateCoreAsync(ContextRelayLocalizedStrings.AssistantContinuationUnavailableStatus, GetDraftQueryText(), cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+
+                var settings = await packageServices.GetSettingsSnapshotAsync(cancellationToken).ConfigureAwait(false);
+                logger.SetDebugLoggingEnabled(settings.EnableGraphDebugLogging, settings.EnableWorkIqDebugLogging);
+                graphClient.BaseUrl = settings.ToAuthSettings().GraphEndpoint;
+
+                var authSettings = settings.ToAuthSettings();
+                var token = await authProvider.Value
+                    .GetAccessTokenAsync(authSettings, settings.ToFeatureOptions(), cancellationToken)
+                    .ConfigureAwait(false);
+
+                var history = await sharedStore.GetChatHistoryAsync(cancellationToken).ConfigureAwait(false);
+                var currentItem = history.FirstOrDefault(item => string.Equals(item.Id, itemId, StringComparison.Ordinal));
+                if (currentItem is null ||
+                    !currentItem.IsCopilotAssistant ||
+                    !string.Equals(copilotConversationAssistantItemId, currentItem.Id, StringComparison.Ordinal))
+                {
+                    await RefreshStateCoreAsync(ContextRelayLocalizedStrings.AssistantContinuationUnavailableStatus, GetDraftQueryText(), cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+
+                // Clear the target before sending so a failed upsert cannot leave the
+                // button active against an already-advanced server conversation.
+                copilotConversationAssistantItemId = null;
+
+                var continuationResponse = await ContinueCopilotMessageAsync(
+                    token.AccessToken,
+                    copilotConversationId!,
+                    settings.ChatStreamResponses,
+                    cancellationToken).ConfigureAwait(false);
+                var continuation = continuationResponse.Text;
+                if (string.IsNullOrWhiteSpace(continuation))
+                {
+                    throw new InvalidOperationException(ContextRelayLocalizedStrings.AssistantContinuationEmptyStatus);
+                }
+
+                var baseText = string.IsNullOrWhiteSpace(currentItem.Text) ? existingText : currentItem.Text;
+                var stitched = CopilotChatAdapter.StitchAssistantResponses(baseText, continuation);
+                if (string.Equals(stitched, baseText, StringComparison.Ordinal))
+                {
+                    await RefreshStateCoreAsync(ContextRelayLocalizedStrings.AssistantContinuationNoNewContentStatus, GetDraftQueryText(), cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+
+                RecordManualContinuationDiagnostics(stitched, copilotChatAdapter.LastResponseDiagnostics);
+                var continuationItem = new SharedChatHistoryItem
+                {
+                    Id = currentItem.Id,
+                    Role = currentItem.Role,
+                    Text = stitched,
+                    Timestamp = currentItem.Timestamp,
+                    Metadata = new Dictionary<string, JsonElement>(currentItem.Metadata),
+                    ExtensionData = new Dictionary<string, JsonElement>(currentItem.ExtensionData)
+                };
+                if (!continuationResponse.RequestState.TryRecordHistory())
+                {
+                    return;
+                }
+                await sharedStore.AppendChatHistoryAsync(new[] { continuationItem }, cancellationToken).ConfigureAwait(false);
+                copilotConversationAssistantItemId = continuationItem.Id;
+                logger.LogInformation("Fetched and updated Microsoft 365 Copilot continuation.");
+                await RefreshStateCoreAsync(
+                    AddCopilotIntegrityWarningIfNeeded(ContextRelayLocalizedStrings.AssistantResponseContinuedStatus),
+                    GetDraftQueryText(),
+                    cancellationToken).ConfigureAwait(false);
             }
-
-            var settings = await packageServices.GetSettingsSnapshotAsync(cancellationToken).ConfigureAwait(false);
-            logger.SetDebugLoggingEnabled(settings.EnableGraphDebugLogging, settings.EnableWorkIqDebugLogging);
-            graphClient.BaseUrl = settings.ToAuthSettings().GraphEndpoint;
-
-            var authSettings = settings.ToAuthSettings();
-            var token = await authProvider.Value
-                .GetAccessTokenAsync(authSettings, settings.ToFeatureOptions(), cancellationToken)
-                .ConfigureAwait(false);
-
-            var history = await sharedStore.GetChatHistoryAsync(cancellationToken).ConfigureAwait(false);
-            var currentItem = history.FirstOrDefault(item => string.Equals(item.Id, itemId, StringComparison.Ordinal));
-            if (currentItem is null ||
-                !currentItem.IsCopilotAssistant ||
-                !string.Equals(copilotConversationAssistantItemId, currentItem.Id, StringComparison.Ordinal))
+            catch (ChatGenerationStoppedException)
             {
-                await RefreshStateCoreAsync(ContextRelayLocalizedStrings.AssistantContinuationUnavailableStatus, GetDraftQueryText(), cancellationToken).ConfigureAwait(false);
-                return;
+                logger.LogInformation("Microsoft 365 Copilot continuation was stopped by the user.");
+                await RefreshStateCoreAsync(
+                    ContextRelayLocalizedStrings.ChatResponseCancelledStatus,
+                    GetDraftQueryText(),
+                    cancellationToken).ConfigureAwait(false);
             }
-
-            // Clear the target before sending so a failed upsert cannot leave the
-            // button active against an already-advanced server conversation.
-            copilotConversationAssistantItemId = null;
-
-            var continuationResponse = await ContinueCopilotMessageAsync(
-                token.AccessToken,
-                copilotConversationId!,
-                settings.ChatStreamResponses,
-                cancellationToken).ConfigureAwait(false);
-            var continuation = continuationResponse.Text;
-            if (string.IsNullOrWhiteSpace(continuation))
+            catch (ContextRelayAuthenticationException ex)
             {
-                throw new InvalidOperationException(ContextRelayLocalizedStrings.AssistantContinuationEmptyStatus);
+                logger.LogError("Authentication failed while fetching Copilot continuation.", ex);
+                await RefreshStateCoreAsync(ex.Message, GetDraftQueryText(), cancellationToken).ConfigureAwait(false);
             }
-
-            var baseText = string.IsNullOrWhiteSpace(currentItem.Text) ? existingText : currentItem.Text;
-            var stitched = CopilotChatAdapter.StitchAssistantResponses(baseText, continuation);
-            if (string.Equals(stitched, baseText, StringComparison.Ordinal))
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                await RefreshStateCoreAsync(ContextRelayLocalizedStrings.AssistantContinuationNoNewContentStatus, GetDraftQueryText(), cancellationToken).ConfigureAwait(false);
-                return;
+                logger.LogError("Failed to fetch Copilot continuation.", ex);
+                await RefreshStateCoreAsync(
+                    ContextRelayLocalizedStrings.GetChatResponseFailedStatus(ex.Message),
+                    GetDraftQueryText(),
+                    cancellationToken).ConfigureAwait(false);
             }
-
-            RecordManualContinuationDiagnostics(stitched, copilotChatAdapter.LastResponseDiagnostics);
-            var continuationItem = new SharedChatHistoryItem
-            {
-                Id = currentItem.Id,
-                Role = currentItem.Role,
-                Text = stitched,
-                Timestamp = currentItem.Timestamp,
-                Metadata = new Dictionary<string, JsonElement>(currentItem.Metadata),
-                ExtensionData = new Dictionary<string, JsonElement>(currentItem.ExtensionData)
-            };
-            if (!continuationResponse.RequestState.TryRecordHistory())
-            {
-                return;
-            }
-            await sharedStore.AppendChatHistoryAsync(new[] { continuationItem }, cancellationToken).ConfigureAwait(false);
-            copilotConversationAssistantItemId = continuationItem.Id;
-            logger.LogInformation("Fetched and updated Microsoft 365 Copilot continuation.");
-            await RefreshStateCoreAsync(
-                AddCopilotIntegrityWarningIfNeeded(ContextRelayLocalizedStrings.AssistantResponseContinuedStatus),
-                GetDraftQueryText(),
-                cancellationToken).ConfigureAwait(false);
-        }
-        catch (ChatGenerationStoppedException)
-        {
-            logger.LogInformation("Microsoft 365 Copilot continuation was stopped by the user.");
-            await RefreshStateCoreAsync(
-                ContextRelayLocalizedStrings.ChatResponseCancelledStatus,
-                GetDraftQueryText(),
-                cancellationToken).ConfigureAwait(false);
-        }
-        catch (ContextRelayAuthenticationException ex)
-        {
-            logger.LogError("Authentication failed while fetching Copilot continuation.", ex);
-            await RefreshStateCoreAsync(ex.Message, GetDraftQueryText(), cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            logger.LogError("Failed to fetch Copilot continuation.", ex);
-            await RefreshStateCoreAsync(
-                ContextRelayLocalizedStrings.GetChatResponseFailedStatus(ex.Message),
-                GetDraftQueryText(),
-                cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            gate.Release();
-        }
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task OpenHandoffDocumentAsync(CancellationToken cancellationToken = default)
@@ -1936,15 +1879,10 @@ internal sealed class ContextRelayHost : IDisposable
 
     private async Task RefreshStateAsync(string statusMessage)
     {
-        await gate.WaitAsync().ConfigureAwait(false);
-        try
+        await gate.ExecuteAsync(async () =>
         {
             await RefreshStateCoreAsync(statusMessage, GetDraftQueryText(), CancellationToken.None).ConfigureAwait(false);
-        }
-        finally
-        {
-            gate.Release();
-        }
+        }, CancellationToken.None).ConfigureAwait(false);
     }
 
     private async Task<ContextRelayHostState> RefreshStateCoreAsync(string statusMessage, string queryText, CancellationToken cancellationToken, bool isError = false)
@@ -2022,8 +1960,7 @@ internal sealed class ContextRelayHost : IDisposable
     /// </summary>
     public async Task<ContextRelayHostState> SelectEmbeddedSourceAsync(string? containerTypeId, CancellationToken cancellationToken = default)
     {
-        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        return await gate.ExecuteAsync<ContextRelayHostState>(async () =>
         {
             if (EmbeddedSourceValidator.TryNormalizeContainerTypeId(containerTypeId, out var normalized))
             {
@@ -2036,11 +1973,7 @@ internal sealed class ContextRelayHost : IDisposable
             }
 
             return await RefreshStateCoreAsync(state.StatusMessage, GetDraftQueryText(), cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            gate.Release();
-        }
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<ContextRelayHostState> HandleEmbeddedCommandAsync(
@@ -2196,17 +2129,12 @@ internal sealed class ContextRelayHost : IDisposable
 
     private async Task RemoveEmbeddedResultsAsync(string statusMessage)
     {
-        await gate.WaitAsync().ConfigureAwait(false);
-        try
+        await gate.ExecuteAsync(async () =>
         {
             var hadEmbeddedResults = currentSearchResults.Any(item => item.Source == ContextSource.SharePointEmbedded);
             StripEmbeddedResults();
             await RefreshStateCoreAsync(hadEmbeddedResults ? statusMessage : state.StatusMessage, GetDraftQueryText(), CancellationToken.None).ConfigureAwait(false);
-        }
-        finally
-        {
-            gate.Release();
-        }
+        }, CancellationToken.None).ConfigureAwait(false);
     }
 
     /// <summary>
