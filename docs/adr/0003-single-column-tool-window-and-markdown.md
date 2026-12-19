@@ -7,7 +7,7 @@
 - Status: accepted
 - Owner: unknown
 - Created: 2026-10-25
-- Last updated: 2026-10-25
+- Last updated: 2026-12-06
 - Documentation approval: approved (2026-10-25, user approval at the #224 design gate)
 - Tracking: [Issue #223](https://github.com/kkamegawa/ContextRelayVS/issues/223), [Issue #226](https://github.com/kkamegawa/ContextRelayVS/issues/226)
 - Related records: [Design plan §4](../plan.md#4-ui), [ADR 0001](0001-sharepoint-embedded-retrieval.md)
@@ -38,13 +38,14 @@
   - Inline: emphasis becomes plain text, inline code keeps its backticks, images keep only alt text, HTML is removed.
   - Links: the text stays in the paragraph; validated https links are listed as buttons under the answer. Rejected links stay plain text.
   - Streaming re-parses the accumulated answer and updates blocks in place. An unclosed fence renders as an open code block. Copy and editor insertion use the raw answer.
-- **Selectable text**: a new display-only read-only `TextBox` style whose `PART_ContentHost` is a `Decorator`, not a `ScrollViewer`, with `IsTabStop=False`. Wheel scrolling over the list and Tab traversal keep working. Only code blocks and tables get a horizontal `ScrollViewer`.
+- **Selectable text**: a new display-only read-only `TextBox` style whose `PART_ContentHost` is a `Decorator`, not a `ScrollViewer`, with `IsTabStop=False`. Wheel scrolling over the list and Tab traversal keep working. Code blocks and tables use the same style with wrapping and no `ScrollViewer` of their own, because a nested `ScrollViewer` takes the mouse wheel while the pointer is over it.
 - **Remote UI contract**: every new view model uses `DataContract`/`DataMember`; visibility uses precomputed booleans with `BooleanToVisibilityConverter` or data triggers; selection updates send new item instances.
 
 ## Consequences and Review Triggers
 
 - Scroll positions reset when switching tabs, except that Chat scrolls to the latest message.
 - Inline links cannot be rendered inside paragraphs without code-behind, so links are listed below each answer.
+- Long code lines and wide tables wrap in a narrow tool window, so table columns lose their alignment there. Widening the window restores it, and Copy always returns the raw answer.
 - Markdig becomes a new dependency of the out-of-process extension and must pass the dependency audit.
 - Reconsider if Remote UI gains rich-text or inline hyperlink support, or if users need table cell selection.
 
@@ -62,3 +63,4 @@ This record uses approved in-place updates rather than append-only replacement A
 | Date | Previous decision summary | New decision summary | Reason | Source IDs | Approval reference |
 |------|---------------------------|----------------------|--------|------------|--------------------|
 | 2026-10-25 | Initial proposal | Single-column tabs and safe Markdown blocks | Narrow docking, selectable answers and Embedded previews | S1, S2 | User approval, 2026-10-25 (#224) |
+| 2026-12-06 | Code blocks and tables scroll horizontally | Code blocks and tables wrap without a nested `ScrollViewer` | The nested `ScrollViewer` stopped the list from scrolling with the wheel, and Remote UI cannot forward the event | S1 | Advance approval of all #223 work, 2026-12-06 (#226); to be confirmed in the pull request |
