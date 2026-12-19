@@ -12,7 +12,7 @@ See [`../README.md`](../README.md) for the short description and [`shared-sessio
 
 ## 0. Product intent
 
-Port the VS Code extension `ContextRelay` to Visual Studio (2022 / 2026, Insider included) with the same UX, slash-command grammar, and handoff-document output. Share pinned snippets, chat history, and handoff-document pointers with the VS Code version on the same machine via a per-user shared store.
+Port the VS Code extension `ContextRelay` to Visual Studio 2026 with the same UX, slash-command grammar, and handoff-document output. Share pinned snippets, chat history, and handoff-document pointers with the VS Code version on the same machine via a per-user shared store.
 
 License: **MIT**.
 
@@ -38,8 +38,8 @@ License: **MIT**.
 
 ## 2. Target environment
 
-- Visual Studio 2022 (17.9+) and Visual Studio 2026 / Insider, Community / Professional / Enterprise on amd64 and arm64.
-- Tool window, commands and Graph calls: an out-of-process VisualStudio.Extensibility extension on `net8.0-windows10.0.22621.0`.
+- Visual Studio 2026 (18.12 or later), Community / Professional / Enterprise on amd64 and arm64.
+- Tool window, commands and Graph calls: an out-of-process VisualStudio.Extensibility extension on `net10.0-windows10.0.22621.0`.
 - Options pages and the UI-language brokered service: an in-process VSSDK `AsyncPackage` on .NET Framework 4.8 (`net48`), loaded on demand.
 - Core: `netstandard2.0`, shared by both processes, so dependencies that must not load into devenv stay out of Core.
 - Microsoft 365 work/school accounts only (Entra ID).
@@ -49,10 +49,10 @@ License: **MIT**.
 ```
 ContextRelayVS/
 ├─ src/
-│  ├─ ContextRelay.VSExtension/          # net8 out-of-process extension and VSIX; Remote UI tool window, commands, host services
+│  ├─ ContextRelay.VSExtension/          # net10 out-of-process extension and VSIX; Remote UI tool window, commands, host services
 │  ├─ ContextRelay.VSExtension.Package/  # net48 in-process AsyncPackage; Options pages, UI-language brokered service
 │  ├─ ContextRelay.Core/                 # netstandard2.0; adapters, auth, cache, router, snippets, handoff, shared store, settings
-│  └─ ContextRelay.UI/                   # net8 WPF project with no sources; the tool window UI lives in ContextRelay.VSExtension
+│  └─ ContextRelay.UI/                   # net10 WPF project with no sources; the tool window UI lives in ContextRelay.VSExtension
 ├─ tests/
 │  └─ ContextRelay.Core.Tests/    # xUnit
 ├─ docs/                          # plan.md, shared-session-schema.md, tenant admin guide, etc.
@@ -69,7 +69,7 @@ ContextRelayVS/
 - **Composer**: fixed at the bottom, in order: suggestions or Embedded source picker, attachment chips, then attach, input and send/stop. The input is multi-line (`AcceptsReturn`, minimum and maximum height). Enter sends and Shift+Enter inserts a line break. Enter has a single key binding routed through `ConfirmQueryInputCommand` (accept the suggestion or send). Up/Down/Tab/Escape are bound only while suggestions or the source picker are shown; otherwise their commands are null so the keys reach the text box. Enter during IME composition must not send.
 - **Results**: one list of cards below the search summary, each card identifying its source with a badge (the results are not split into per-source sections).
 - **Result cards**: title, source badge (Embedded shows the source name and `Preview`), sensitivity label, summary and date when present, and Preview / Pin or Unpin / Open actions. The card context menu (Pin, Copy, Append to handoff, Open in browser) stays alongside these buttons. Preview expands in place and shows every extract in a selectable read-only text box with a Copy button; the Pinned tab reuses it. Open accepts only https URLs that pass `ExternalUrlSafety`. The first Embedded search and the Embedded results heading show a short preview and pay-as-you-go notice.
-- **Markdown answers**: Markdig with `DisableHtml()` and pipe tables, referenced only by the net8 out-of-process extension so it never loads into devenv.
+- **Markdown answers**: Markdig with `DisableHtml()` and pipe tables, referenced only by the net10 out-of-process extension so it never loads into devenv.
   - Blocks: headings 1-3, paragraphs, list items nested up to three levels, block quotes (left rule, nested blocks kept), code blocks (monospace, wrapped, language label), thematic breaks, and pipe tables shown as column-aligned monospace text that wraps when the window is narrow.
   - Inline: emphasis becomes plain text, inline code keeps its backticks, images keep only their alt text and are never fetched, HTML is stripped.
   - Links: the text stays in the paragraph; https links that pass `ExternalUrlSafety` are listed as buttons under the answer, and failing links stay plain text.
@@ -199,7 +199,7 @@ See [`shared-session-schema.md`](shared-session-schema.md) for the authoritative
 
 ## 13. Packaging / CI
 
-- VSIX targeting Visual Studio 17.9+ with installable manifest entries for Community/Pro/Enterprise on both amd64 and arm64, plus pkgdef generation, compiled VSCT menu resources, and local `LICENSE.txt` packaging.
+- VSIX targeting Visual Studio 18.12+ with installable manifest entries for Community/Pro/Enterprise on both amd64 and arm64, plus pkgdef generation, compiled VSCT menu resources, and local `LICENSE.txt` packaging.
 - SDK-style VSIX packaging is enabled through `Microsoft.VsSDK.targets` imported via `CustomAfterMicrosoftCSharpTargets`, with `GeneratePkgDefFile=true` and CLI deployment disabled.
 - GitHub Actions (`windows-latest`) restores, runs the vulnerable/deprecated package audit, builds the solution, runs Core tests, and uploads the generated `.vsix` artifact.
 - The `vsix-skeleton` milestone is complete once the `.vsix` artifact is emitted by CLI build and the remaining work is only manual host validation.
@@ -208,7 +208,7 @@ See [`shared-session-schema.md`](shared-session-schema.md) for the authoritative
 ## 14. Testing
 
 - xUnit for Core. WPF ViewModels are pure POCOs and unit-tested.
-- Manual E2E checklist lives in `docs/e2e_checklist.md` and is intended for `/rootsuffix Exp` on VS 2022 and VS 2026.
+- Manual E2E checklist lives in `docs/e2e_checklist.md` and is intended for `/rootsuffix Exp` on VS 2026 18.12 and later.
 - Shared-store tests explicitly cover `schema.json` emission, forward-compatible unknown-field preservation, path canonicalization, and corrupt-file quarantine behavior.
 
 ## 15. Risks
@@ -252,3 +252,8 @@ Initial todos are seeded in the session SQL store. Update this plan whenever hig
 - **Repository readiness improved**: README / README_ja now reflect implementation status, `docs/e2e_checklist.md` and `docs/marketplace_release.md` exist, CI audits vulnerable/deprecated packages, and release assets include a Marketplace publish manifest plus a release workflow.
 - **Still missing for release readiness**: `/rootsuffix Exp` validation on supported VS versions and the out-of-repo VS Code shared-store migration PR.
 - **Intentional remaining VS/VS Code difference**: GitHub Copilot Chat prompt prefill remains clipboard-based in Visual Studio because this extension does not have a supported prompt-injection API comparable to VS Code's `workbench.action.chat.open`.
+
+## Target environment change history
+
+- 2026-12-16 — Replaced Visual Studio 2022/2026 and .NET 8 support with Visual Studio 2026 18.12+ and .NET 10 for the worker and UI. The in-process package remains on .NET Framework 4.8 and Core remains on .NET Standard 2.0. The change adopts the requested .NET and Visual Studio versions while retaining the existing process boundary. Approved in the migration planning conversation.
+
