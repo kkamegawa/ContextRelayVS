@@ -8,7 +8,7 @@ ContextRelay signs in as a **public client** with **delegated Microsoft Graph pe
 
 - A Microsoft Entra tenant where you can create or manage app registrations
 - A work or school account that can grant consent, or a tenant admin who can grant admin consent
-- Visual Studio 2022 / 2026 with the ContextRelay VSIX installed
+- Visual Studio 2026 18.12 or later with the ContextRelay VSIX installed
 
 ## 2. Register the application
 

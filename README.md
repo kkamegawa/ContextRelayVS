@@ -3,7 +3,7 @@
 [![CI](https://github.com/kkamegawa/ContextRelayVS/actions/workflows/ci.yml/badge.svg)](https://github.com/kkamegawa/ContextRelayVS/actions/workflows/ci.yml)
 [![Coverage](https://codecov.io/gh/kkamegawa/ContextRelayVS/branch/main/graph/badge.svg)](https://codecov.io/gh/kkamegawa/ContextRelayVS)
 
-ContextRelay for Visual Studio is a Visual Studio (2022 / 2026) extension that surfaces relevant Microsoft 365 context (Exchange Mail, Microsoft Teams, SharePoint, OneDrive, OneNote, Planner, and Microsoft To Do) in a tool window while you design and code. It ports the feature set of the VS Code extension [ContextRelay](https://github.com/kkamegawa/ContextRelay) to the Visual Studio platform, and can share pinned snippets, chat history, and handoff-document pointers with the VS Code version on the same machine.
+ContextRelay for Visual Studio is a Visual Studio 2026 extension that surfaces relevant Microsoft 365 context (Exchange Mail, Microsoft Teams, SharePoint, OneDrive, OneNote, Planner, and Microsoft To Do) in a tool window while you design and code. It ports the feature set of the VS Code extension [ContextRelay](https://github.com/kkamegawa/ContextRelay) to the Visual Studio platform, and can share pinned snippets, chat history, and handoff-document pointers with the VS Code version on the same machine.
 
 > **Status**: Implemented preview. The repository builds an installable VSIX locally and now includes the planned in-repo UX features: localized tool-window text, slash-command discovery, result actions, `/connectors`, plain Microsoft 365 Copilot chat, `/ask` context chat, and `/workiq`. Manual Experimental Instance validation is still required before marketplace release.
 
@@ -104,9 +104,9 @@ ContextRelay applies the same security-first posture used in the VS Code extensi
 
 ## Build and package
 
-- Visual Studio 2022 17.8 or later, or Visual Studio 2026 (including Insider).
+- Visual Studio 2026 18.12 or later.
 - .NET Framework 4.8 runtime (bundled with Visual Studio).
-- .NET 10 SDK or later on the machine that runs `dotnet test` (the repository's `global.json` selects the Microsoft.Testing.Platform runner, which requires it).
+- .NET SDK 10.0.405 or a later compatible 10.0 SDK. The repository's `global.json` selects the SDK and the Microsoft.Testing.Platform runner.
 - A Microsoft 365 work/school account (Microsoft Entra ID). Personal Microsoft accounts are not supported.
 - Microsoft Entra app registration with public-client flow enabled, delegated Microsoft Graph permissions, and optional `WorkIQAgent.Ask` consent for `/workiq`. See [docs/tenant_admin_quickstart.md](docs/tenant_admin_quickstart.md).
 
@@ -132,7 +132,7 @@ To search specific sources, use slash commands:
 The VSIX is emitted at:
 
 ```text
-src\ContextRelay.VSExtension\bin\<Configuration>\net8.0-windows10.0.22621.0\ContextRelay.VSExtension.vsix
+src\ContextRelay.VSExtension\bin\<Configuration>\net10.0-windows10.0.22621.0\ContextRelay.VSExtension.vsix
 ```
 
 ## Manual validation
@@ -145,10 +145,10 @@ src\ContextRelay.VSExtension\bin\<Configuration>\net8.0-windows10.0.22621.0\Cont
 
 | Layer | Project | Framework |
 |---|---|---|
-| VSIX / ToolWindow / Commands / Options | `src/ContextRelay.VSExtension` | net8.0-windows10.0.22621.0 |
+| VSIX / ToolWindow / Commands / Options | `src/ContextRelay.VSExtension` | net10.0-windows10.0.22621.0 |
 | Business logic (adapters, router, cache, snippets, handoff, shared store, auth) | `src/ContextRelay.Core` | netstandard2.0 |
-| WPF views & view-models (MVVM) | `src/ContextRelay.UI` | net8.0-windows |
-| Unit tests | `tests/ContextRelay.Core.Tests` | net8.0 (xUnit) |
+| WPF views & view-models (MVVM) | `src/ContextRelay.UI` | net10.0-windows |
+| Unit tests | `tests/ContextRelay.Core.Tests` | net10.0 (xUnit) |
 
 Authentication uses **MSAL.NET** (`Microsoft.Identity.Client`) with the Windows Account Manager (WAM) broker. Tokens are cached with DPAPI-encrypted `MsalCacheHelper`.
 

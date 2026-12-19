@@ -1,5 +1,7 @@
 # ContextRelay Options Implementation - Final Summary
 
+> Historical implementation checklists and architecture snapshots below describe the original implementation. For current requirements and installation guidance, see the [README](../README.md) and [deployment guide](DEPLOYMENT.md).
+
 ## ✅ Implementation Status: COMPLETE
 
 ### Architecture Overview
@@ -27,7 +29,7 @@
 │                            │                                  │
 │                            ▼ (shared)                        │
 │  ┌──────────────────────────────────────────────────────┐  │
-│  │ Out-of-Process (net8.0) Extension Host               │  │
+│  │ Out-of-Process (net10.0) Extension Host              │  │
 │  │ - ContextRelayVsServices (settings service)          │  │
 │  │ - ContextRelayHost (UI language updates)             │  │
 │  │ - ContextRelayWindowViewModel (tool window)          │  │
@@ -63,7 +65,6 @@
 #### Phase 3: Package Registration ✅
 - [x] Created `ContextRelayOptionsPackage.cs` with:
   - `[PackageRegistration]` attribute
-  - `[InstalledProductRegistration]` attribute
   - `[ProvideOptionPage]` attribute with Unified Settings attributes
   - `[ProvideProfile]` attribute for persistence
 - [x] Set proper GUIDs:
@@ -98,7 +99,7 @@
   - `build/EnableUnifiedSettings.ps1` (sets `IsInUnifiedSettings=1`)
 - [x] Verified VSIX manifest structure:
   - `source.extension.vsixmanifest` with VsPackage asset
-  - Installation targets: VS Community/Pro/Enterprise [17.9,)
+  - Installation targets: VS Community/Pro/Enterprise [18.12,)
   - Architectures: amd64, arm64
   - Publisher/author display name: `kkamegawa`
   - Marketplace Publisher ID (`vs-publish.json`): `KazushiKamegawa`
@@ -163,7 +164,7 @@ src/
 │   └── obj/Debug/net472/
 │       └── ContextRelay.VSExtension.Package.pkgdef (generated)
 ├── ContextRelay.VSExtension/
-│   ├── ContextRelay.VSExtension.csproj (net8.0, Extensibility)
+│   ├── ContextRelay.VSExtension.csproj (net10.0, Extensibility)
 │   ├── source.extension.vsixmanifest (VsPackage asset)
 │   ├── Services/
 │   │   ├── ContextRelaySettingsService.cs (delegate to shared store)
@@ -171,7 +172,7 @@ src/
 │   ├── ToolWindows/
 │   │   ├── ContextRelayWindowViewModel.cs (ApplyState, language change)
 │   │   └── ContextRelayLocalizedStrings.cs (SetUiLanguage)
-│   └── bin/Debug/net8.0-windows10.0.22621.0/
+│   └── bin/Debug/net10.0-windows10.0.22621.0/
 │       └── ContextRelay.VSExtension.vsix (ready for deployment)
 build/
 ├── InjectVsPackageAsset.ps1 (manifest post-processing)
@@ -245,7 +246,7 @@ docs/
 
 1. **MSBuild Phase**
    - Restore all NuGet packages
-   - Compile all projects (net8.0, net48, netstandard2.0)
+   - Compile all projects (net10.0, net48, netstandard2.0)
    - Generate `ContextRelay.VSExtension.Package.pkgdef` from Assembly attributes
 
 2. **Post-Processing Phase**
@@ -254,23 +255,24 @@ docs/
 
 3. **VSIX Creation Phase**
    - Package all content (DLLs, pkgdef, manifest, icon, LICENSE)
-   - Create VSIX container at `bin/Debug/net8.0-windows10.0.22621.0/ContextRelay.VSExtension.vsix`
+   - Create VSIX container at `bin/Debug/net10.0-windows10.0.22621.0/ContextRelay.VSExtension.vsix`
 
 ### Deployment
 
-**VSIX Ready Location**: `src\ContextRelay.VSExtension\bin\Debug\net8.0-windows10.0.22621.0\ContextRelay.VSExtension.vsix`
+**VSIX Ready Location**: `src\ContextRelay.VSExtension\bin\Debug\net10.0-windows10.0.22621.0\ContextRelay.VSExtension.vsix`
+
+Replace `<vs-install-dir>` with the Visual Studio 2026 installation directory, `<vs-instance-id>` with its instance ID reported by vswhere, and `<repo-root>` with the repository root. The Exp suffix targets the experimental profile; omitting it targets the main instance.
 
 **Installation Command** (Experimental Instance):
 ```powershell
-& 'C:\Program Files\Microsoft Visual Studio\18\Insiders\Common7\IDE\devenv.exe' `
-  /rootsuffix Exp `
-  /Install '<repo-root>\src\ContextRelay.VSExtension\bin\Debug\net8.0-windows10.0.22621.0\ContextRelay.VSExtension.vsix'
+& '<vs-install-dir>\Common7\IDE\VSIXInstaller.exe' '/instanceIds:<vs-instance-id>' /rootSuffix:Exp `
+  '<repo-root>\src\ContextRelay.VSExtension\bin\Debug\net10.0-windows10.0.22621.0\ContextRelay.VSExtension.vsix'
 ```
 
 **Installation Command** (Main Instance):
 ```powershell
-& 'C:\Program Files\Microsoft Visual Studio\18\Insiders\Common7\IDE\devenv.exe' `
-  /Install '<repo-root>\src\ContextRelay.VSExtension\bin\Debug\net8.0-windows10.0.22621.0\ContextRelay.VSExtension.vsix'
+& '<vs-install-dir>\Common7\IDE\VSIXInstaller.exe' '/instanceIds:<vs-instance-id>' `
+  '<repo-root>\src\ContextRelay.VSExtension\bin\Debug\net10.0-windows10.0.22621.0\ContextRelay.VSExtension.vsix'
 ```
 
 ### Verification Checklist
@@ -289,11 +291,11 @@ After installation, verify:
 
 | Component | Technology | Version | Location |
 |-----------|-----------|---------|----------|
-| Out-of-Proc Host | .NET 8 | 8.0 | `src/ContextRelay.VSExtension/` |
+| Out-of-Proc Host | .NET 10 | 10.0 | `src/ContextRelay.VSExtension/` |
 | In-Proc Package | .NET Framework | 4.8 | `src/ContextRelay.VSExtension.Package/` |
 | Shared Settings | .NET Standard | 2.0 | `src/ContextRelay.Core/Settings/` |
 | VSSDK | Microsoft.VisualStudio.Shell | 15.0 | NuGet |
-| VS Extensibility | Microsoft.VisualStudio.Extensibility | 17.x | NuGet |
+| VS Extensibility | Microsoft.VisualStudio.Extensibility | 18.12 | NuGet |
 | JSON Serialization | System.Text.Json | Built-in | Runtime |
 | Build Tools | Microsoft.VSSDK.BuildTools | Latest | NuGet |
 
