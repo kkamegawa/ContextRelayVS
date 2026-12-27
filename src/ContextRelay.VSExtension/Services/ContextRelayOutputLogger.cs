@@ -5,13 +5,15 @@ using System.Threading.Tasks;
 using ContextRelay.Core.Adapters;
 using Microsoft.VisualStudio.Extensibility;
 using Microsoft.VisualStudio.Extensibility.Documents;
+using Microsoft.VisualStudio.Threading;
 
 namespace ContextRelay.VSExtension.Services;
 
 internal sealed class ContextRelayOutputLogger : IGraphLogger, IWorkIqLogger
 {
     private readonly VisualStudioExtensibility extensibility;
-    private readonly SemaphoreSlim initializationGate = new(1, 1);
+    private readonly ReentrantSemaphore initializationGate = ReentrantSemaphore.Create(
+        1, joinableTaskContext: null, mode: ReentrantSemaphore.ReentrancyMode.NotRecognized);
     private OutputChannel? outputChannel;
     private OutputChannel? debugChannel;
     private volatile bool graphDebugLoggingEnabled;
@@ -29,8 +31,7 @@ internal sealed class ContextRelayOutputLogger : IGraphLogger, IWorkIqLogger
             return;
         }
 
-        await initializationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        await initializationGate.ExecuteAsync(async () =>
         {
             if (outputChannel is not null && debugChannel is not null)
             {
@@ -41,11 +42,7 @@ internal sealed class ContextRelayOutputLogger : IGraphLogger, IWorkIqLogger
                 "ContextRelay", cancellationToken).ConfigureAwait(false);
             debugChannel = await extensibility.Views().Output.CreateOutputChannelAsync(
                 "ContextRelay Debug", cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            initializationGate.Release();
-        }
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     public void Log(string message)

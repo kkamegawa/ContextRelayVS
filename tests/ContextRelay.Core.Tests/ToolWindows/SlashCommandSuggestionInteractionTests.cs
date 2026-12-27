@@ -365,10 +365,10 @@ public sealed class SlashCommandSuggestionInteractionTests
 
         // Give the bare host what the submit path touches, and hold its gate closed so the request
         // stays in flight in exactly the window between submit and the first streaming update.
-        using var submitGate = new SemaphoreSlim(0, 1);
+        await using var submitGate = await ReflectedHostGate.HoldAsync(hostType);
         hostType.GetField("logger", BindingFlags.Instance | BindingFlags.NonPublic)!
             .SetValue(host, RuntimeHelpers.GetUninitializedObject(loggerType));
-        hostType.GetField("gate", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(host, submitGate);
+        hostType.GetField("gate", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(host, submitGate.Value);
         hostType.GetField("draftQuerySync", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(host, new object());
 
         var viewModel = Activator.CreateInstance(viewModelType, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new[] { host }, null)!;
@@ -429,10 +429,10 @@ public sealed class SlashCommandSuggestionInteractionTests
         // Hold the host's gate closed so SubmitQueryAsync blocks at a boundary the test can observe.
         // Reaching the busy state proves the send branch entered the submission path; there is no
         // catch-all, so an unexpected failure surfaces instead of being read as success.
-        using var submitGate = new SemaphoreSlim(0, 1);
+        await using var submitGate = await ReflectedHostGate.HoldAsync(hostType);
         hostType.GetField("logger", BindingFlags.Instance | BindingFlags.NonPublic)!
             .SetValue(host, RuntimeHelpers.GetUninitializedObject(loggerType));
-        hostType.GetField("gate", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(host, submitGate);
+        hostType.GetField("gate", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(host, submitGate.Value);
         hostType.GetField("draftQuerySync", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(host, new object());
 
         var viewModel = Activator.CreateInstance(viewModelType, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new[] { host }, null)!;
@@ -473,10 +473,10 @@ public sealed class SlashCommandSuggestionInteractionTests
         var loggerType = assembly.GetType("ContextRelay.VSExtension.Services.ContextRelayOutputLogger", throwOnError: true)!;
         var viewModelType = assembly.GetType("ContextRelay.VSExtension.ToolWindows.ContextRelayWindowViewModel", throwOnError: true)!;
         var host = RuntimeHelpers.GetUninitializedObject(hostType);
-        using var submitGate = new SemaphoreSlim(0, 1);
+        await using var submitGate = await ReflectedHostGate.HoldAsync(hostType);
         hostType.GetField("logger", BindingFlags.Instance | BindingFlags.NonPublic)!
             .SetValue(host, RuntimeHelpers.GetUninitializedObject(loggerType));
-        hostType.GetField("gate", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(host, submitGate);
+        hostType.GetField("gate", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(host, submitGate.Value);
         hostType.GetField("draftQuerySync", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(host, new object());
         hostType.GetField("chatRequestStateMachine", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(host, new ChatRequestStateMachine());
         hostType.GetField("activeChatRequestSync", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(host, new object());

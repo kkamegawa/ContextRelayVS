@@ -115,13 +115,16 @@ public sealed class EmbeddedHostLifecycleTests
         using var fixture = new HostFixture();
         // Authentication never blocks here, so a lost Stop fails the assertions instead of hanging.
         fixture.Auth.Release.TrySetResult(true);
-        var gate = (SemaphoreSlim)fixture.GetField("gate")!;
-        await gate.WaitAsync(TestContext.Current.CancellationToken);
-        var pending = fixture.SubmitAsync("/embedded renewal");
-
-        fixture.Invoke("StopGeneration");
-        gate.Release();
-        var state = await pending;
+        Task<object>? pending = null;
+        await fixture.WithGateHeldAsync(() =>
+        {
+            pending = fixture.SubmitAsync("/embedded renewal");
+            Assert.False(pending.IsCompleted);
+            fixture.Invoke("StopGeneration");
+            return Task.CompletedTask;
+        });
+        Assert.NotNull(pending);
+        var state = await pending.WaitAsync(TestContext.Current.CancellationToken);
 
         Assert.False(fixture.Auth.Started.Task.IsCompleted);
         Assert.Equal(0, fixture.Handler.CallCount);
@@ -239,7 +242,7 @@ public sealed class EmbeddedHostLifecycleTests
         private readonly Type stringsType;
         private readonly object originalLanguage;
         private readonly HttpClient http;
-        private readonly SemaphoreSlim gate = new(1, 1);
+        private readonly ReflectedHostGate gate;
         private readonly ChatRequestStateMachine chat = new();
 
         public HostFixture()
@@ -247,6 +250,7 @@ public sealed class EmbeddedHostLifecycleTests
             var assembly = Assembly.LoadFrom(BuiltExtensionArtifactLocator.ResolveExtensionArtifactPath("ContextRelay.VSExtension.dll"));
             hostType = assembly.GetType("ContextRelay.VSExtension.Services.ContextRelayHost", true)!;
             host = RuntimeHelpers.GetUninitializedObject(hostType);
+            gate = ReflectedHostGate.Create(hostType);
             var packageType = assembly.GetType("ContextRelay.VSExtension.Services.IContextRelayPackageServices", true)!;
             var package = DispatchProxy.Create(packageType, typeof(PackageProxy));
             Package = (PackageProxy)package;
@@ -270,7 +274,7 @@ public sealed class EmbeddedHostLifecycleTests
             SetField("sharedStore", store);
             SetField("snippetRepository", new SharedSnippetRepository(store));
             SetField("state", Activator.CreateInstance(assembly.GetType("ContextRelay.VSExtension.Services.ContextRelayHostState", true)!, true)!);
-            SetField("gate", gate);
+            SetField("gate", gate.Value);
             SetField("disposeCancellation", Disposal);
             SetField("activeChatRequestSync", new object());
             SetField("chatRequestStateMachine", chat);
@@ -297,7 +301,10 @@ public sealed class EmbeddedHostLifecycleTests
         public Task<object> SubmitAsync(string input) =>
             InvokeAsync("SubmitQueryAsync", input, null!, TestContext.Current.CancellationToken);
 
-        public Task<object> SearchAsync(CancellationToken token) => InvokeAsync("HandleEmbeddedCommandAsync", "/embedded renewal", SlashCommandRouter.Parse("/embedded renewal"), token);
+        public Task WithGateHeldAsync(Func<Task> action) => gate.ExecuteAsync(action, TestContext.Current.CancellationToken);
+
+        public Task<object> SearchAsync(CancellationToken token) => InvokeAsync(
+            "HandleEmbeddedCommandAsync", "/embedded renewal", SlashCommandRouter.Parse("/embedded renewal"), GetField("stopRequestCount"), token);
         public object? GetField(string name) => hostType.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(host);
         public void SetField(string name, object value) => hostType.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(host, value);
         public object? Invoke(string name, params object[] args) => hostType.GetMethod(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.Invoke(host, args);
