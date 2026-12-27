@@ -304,7 +304,9 @@ public sealed class EmbeddedHostLifecycleTests
         public Task WithGateHeldAsync(Func<Task> action) => gate.ExecuteAsync(action, TestContext.Current.CancellationToken);
 
         public Task<object> SearchAsync(CancellationToken token) => InvokeAsync(
-            "HandleEmbeddedCommandAsync", "/embedded renewal", SlashCommandRouter.Parse("/embedded renewal"), GetField("stopRequestCount"), token);
+            "HandleEmbeddedCommandAsync", "/embedded renewal", SlashCommandRouter.Parse("/embedded renewal"),
+            Assert.IsType<int>(GetField("stopRequestCount")), token);
+
         public object? GetField(string name) => hostType.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(host);
         public void SetField(string name, object value) => hostType.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(host, value);
         public object? Invoke(string name, params object[] args) => hostType.GetMethod(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.Invoke(host, args);
