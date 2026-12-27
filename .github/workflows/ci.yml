@@ -41,7 +41,7 @@ jobs:
           --results-directory ./TestResults
 
       - name: Publish test results
-        uses: dorny/test-reporter@d1b5dff021aa968b288b02285a8bf47471c5928a # v3.1.0
+        uses: dorny/test-reporter@14de1c42f731ff496d1e7aab59552145f4d84f13 # v3.1.0
         if: always()
         with:
           name: xUnit Tests
@@ -49,7 +49,7 @@ jobs:
           reporter: dotnet-trx
 
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           files: TestResults/**/coverage.cobertura*.xml
           fail_ci_if_error: false
