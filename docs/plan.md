@@ -256,4 +256,3 @@ Initial todos are seeded in the session SQL store. Update this plan whenever hig
 ## Target environment change history
 
 - 2026-12-16 — Replaced Visual Studio 2022/2026 and .NET 8 support with Visual Studio 2026 18.12+ and .NET 10 for the worker and UI. The in-process package remains on .NET Framework 4.8 and Core remains on .NET Standard 2.0. The change adopts the requested .NET and Visual Studio versions while retaining the existing process boundary. Approved in the migration planning conversation.
-
