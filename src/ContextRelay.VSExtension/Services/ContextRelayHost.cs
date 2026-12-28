@@ -2050,11 +2050,22 @@ internal sealed class ContextRelayHost : IDisposable
         SlashCommandParseResult route,
         CancellationToken cancellationToken)
     {
+        var requestGeneration = embeddedSearchService.Generation;
         var settings = await packageServices.GetSettingsSnapshotAsync(cancellationToken).ConfigureAwait(false);
         logger.SetDebugLoggingEnabled(settings.EnableGraphDebugLogging, settings.EnableWorkIqDebugLogging);
-        if (ObserveEmbeddedSettings(settings))
+        // Settings and account observations may themselves advance the generation. Adopt only those
+        // changes made by this request, never an invalidation that occurred during an await.
+        if (!embeddedSearchService.TryRunIfCurrent(requestGeneration, () =>
         {
-            StripEmbeddedResults();
+            if (ObserveEmbeddedSettings(settings))
+            {
+                StripEmbeddedResults();
+            }
+
+            requestGeneration = embeddedSearchService.Generation;
+        }))
+        {
+            return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.EmbeddedResultsDiscardedStatus, originalInput, cancellationToken).ConfigureAwait(false);
         }
 
         var activation = EmbeddedActivation.Evaluate(settings);
@@ -2099,11 +2110,20 @@ internal sealed class ContextRelayHost : IDisposable
 
             // A provider can finish concurrently with Stop, or return a cached token without observing it.
             requestCancellation.Token.ThrowIfCancellationRequested();
-            ObserveEmbeddedAccount(token.Account);
-            embeddedSearchService.ConfigureCache(settings.CacheTtlSeconds, settings.CacheMaxEntries);
+            if (!embeddedSearchService.TryRunIfCurrent(requestGeneration, () =>
+            {
+                ObserveEmbeddedAccount(token.Account);
+                embeddedSearchService.ConfigureCache(settings.CacheTtlSeconds, settings.CacheMaxEntries);
+                requestGeneration = embeddedSearchService.Generation;
+            }))
+            {
+                return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.EmbeddedResultsDiscardedStatus, originalInput, cancellationToken).ConfigureAwait(false);
+            }
+
             outcome = await embeddedSearchService.SearchAsync(
                 new EmbeddedSearchRequest
                 {
+                    ExpectedGeneration = requestGeneration,
                     AccessToken = token.AccessToken,
                     AccountKey = token.Account?.HomeAccountId ?? string.Empty,
                     EndpointKey = $"{settings.CloudEnvironment}|{authSettings.GraphEndpoint}",
@@ -2136,7 +2156,7 @@ internal sealed class ContextRelayHost : IDisposable
         }
 
         var results = outcome.Items.ToArray();
-        var wasPublished = !outcome.IsStale && embeddedSearchService.TryPublishIfCurrent(
+        var wasPublished = !outcome.IsStale && embeddedSearchService.TryRunIfCurrent(
             outcome.Generation,
             () =>
             {

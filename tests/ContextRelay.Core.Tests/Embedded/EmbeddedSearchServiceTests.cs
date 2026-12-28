@@ -125,7 +125,26 @@ public sealed class EmbeddedSearchServiceTests
     }
 
     [Fact]
-    public async Task TryPublishIfCurrent_SerializesPublicationWithInvalidation()
+    public async Task SearchAsync_ExpectedGenerationAlreadyInvalidated_DoesNotStartRetrieval()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var handler = new CountingHttpMessageHandler();
+        var service = CreateService(handler);
+        var requestGeneration = service.Generation;
+        service.Invalidate();
+
+        var request = CreateRequest();
+        request.ExpectedGeneration = requestGeneration;
+        var outcome = await service.SearchAsync(request, cancellationToken);
+
+        Assert.True(outcome.IsStale);
+        Assert.Empty(outcome.Items);
+        Assert.Equal(0, handler.CallCount);
+        Assert.Equal(0, service.CachedEntryCount);
+    }
+
+    [Fact]
+    public async Task TryRunIfCurrent_SerializesPublicationWithInvalidation()
     {
         var service = CreateService(new CountingHttpMessageHandler());
         var generation = service.Generation;
@@ -135,7 +154,7 @@ public sealed class EmbeddedSearchServiceTests
         using var invalidationCompleted = new ManualResetEventSlim();
         var published = false;
 
-        var publication = Task.Run(() => service.TryPublishIfCurrent(generation, () =>
+        var publication = Task.Run(() => service.TryRunIfCurrent(generation, () =>
         {
             publishEntered.Set();
             if (!releasePublish.Wait(TimeSpan.FromSeconds(5)))
@@ -164,7 +183,7 @@ public sealed class EmbeddedSearchServiceTests
             await invalidation;
 
             Assert.True(published);
-            Assert.False(service.TryPublishIfCurrent(
+            Assert.False(service.TryRunIfCurrent(
                 generation,
                 () => throw new InvalidOperationException("Stale results must not publish.")));
         }
