@@ -226,5 +226,5 @@ If JSON parsing fails or `schemaVersion` is unknown and cannot be migrated:
 
 ## 14. Migration from legacy stores
 
-- **VS Code**: on first run after adoption, if `workspaceState` contains `contextRelay.snippets` and the shared `snippets.json` has no items from this machine, copy the legacy snippets (assigning fresh `id`s if missing) and set a migration flag so the migration runs at most once.
+- **VS Code** (separate implementation): On adoption, import `contextRelay.snippets` once per workspace. Merge by stable snippet ID using the shared store rules, even when another workspace has already contributed snippets. Persist any missing IDs in `workspaceState` before merging. Set the completion flag in that workspace’s `workspaceState` only after the merge succeeds.
 - **VS**: no legacy store exists in the initial release. Version 1 shared-store files are not migrated to version 2; they are reset once (§9, §12).
