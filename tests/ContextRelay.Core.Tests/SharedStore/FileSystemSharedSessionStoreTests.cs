@@ -234,6 +234,65 @@ public sealed class FileSystemSharedSessionStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task GetSnippetsAsync_RechecksSchemaAfterWaitingForWriterLock()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        Directory.CreateDirectory(tempDirectory);
+        var snippetsPath = Path.Combine(tempDirectory, "snippets.json");
+        await File.WriteAllTextAsync(snippetsPath, "{\"schemaVersion\":1,\"items\":[]}", cancellationToken);
+
+        var store = new FileSystemSharedSessionStore(
+            new SharedStoreOptions
+            {
+                RootDirectory = tempDirectory,
+                ProducerId = "vs",
+                ProducerVersion = "0.1.0-test",
+                LockRetryCount = 100,
+                LockRetryDelay = TimeSpan.FromMilliseconds(10)
+            },
+            clock);
+        var lockPath = snippetsPath + ".lock";
+        Task<IReadOnlyList<SharedSnippetItem>> pending;
+
+        using (new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+        {
+            pending = store.GetSnippetsAsync(cancellationToken);
+            await Task.Delay(TimeSpan.FromMilliseconds(50), cancellationToken);
+            Assert.False(pending.IsCompleted);
+
+            await File.WriteAllTextAsync(
+                snippetsPath,
+                """
+                {
+                  "schemaVersion": 2,
+                  "updatedAt": "2026-04-19T12:45:00Z",
+                  "updatedBy": "other-client",
+                  "producerVersion": "0.1.0-test",
+                  "contentHash": "sha256:test",
+                  "items": [
+                    {
+                      "id": "fresh",
+                      "createdAt": "2026-04-19T12:00:00Z",
+                      "updatedAt": "2026-04-19T12:30:00Z",
+                      "name": "fresh data",
+                      "source": "mail",
+                      "snippet": "keep this item"
+                    }
+                  ]
+                }
+                """,
+                cancellationToken);
+        }
+
+        var items = await pending;
+
+        var item = Assert.Single(items);
+        Assert.Equal("fresh", item.Id);
+        Assert.Equal("keep this item", item.Snippet);
+        Assert.Empty(Directory.GetFiles(tempDirectory, "snippets.json.bak.*"));
+    }
+
+    [Fact]
     public async Task UpsertSnippetsAsync_RegistersContentHashWithWatcher()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
