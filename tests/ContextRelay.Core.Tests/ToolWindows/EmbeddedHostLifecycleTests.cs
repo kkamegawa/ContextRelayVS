@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
@@ -179,6 +179,43 @@ public sealed class EmbeddedHostLifecycleTests
 
         Assert.Empty(Results(searched));
         Assert.Contains("discard", Status(searched), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, fixture.Service.CachedEntryCount);
+    }
+
+    [Fact]
+    public async Task ClearCacheDuringAuthentication_DoesNotStartRetrievalAfterAuthentication()
+    {
+        using var fixture = new HostFixture();
+        var pending = fixture.SubmitAsync("/embedded renewal");
+        await fixture.Auth.Started.Task.WaitAsync(TestContext.Current.CancellationToken);
+
+        var clear = fixture.InvokeAsync("ClearCacheAsync", TestContext.Current.CancellationToken);
+        fixture.Auth.Release.TrySetResult(true);
+        var searched = await pending;
+        await clear;
+
+        Assert.Empty(Results(searched));
+        Assert.Contains("discard", Status(searched), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, fixture.Handler.CallCount);
+        Assert.Equal(0, fixture.Service.CachedEntryCount);
+    }
+
+    [Fact]
+    public async Task SettingsInvalidatedDuringAuthentication_DoesNotStartRetrievalAfterAuthentication()
+    {
+        using var fixture = new HostFixture();
+        Assert.False((bool)fixture.Invoke("ObserveEmbeddedSettings", fixture.Settings)!);
+        var pending = fixture.SubmitAsync("/embedded renewal");
+        await fixture.Auth.Started.Task.WaitAsync(TestContext.Current.CancellationToken);
+
+        fixture.Settings.EmbeddedSources[0].Name = "Renamed";
+        Assert.True((bool)fixture.Invoke("ObserveEmbeddedSettings", fixture.Settings)!);
+        fixture.Auth.Release.TrySetResult(true);
+        var searched = await pending;
+
+        Assert.Empty(Results(searched));
+        Assert.Contains("discard", Status(searched), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, fixture.Handler.CallCount);
         Assert.Equal(0, fixture.Service.CachedEntryCount);
     }
 
