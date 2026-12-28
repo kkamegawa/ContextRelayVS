@@ -286,14 +286,17 @@ public sealed class FilePickerMentionFormattingTests
         Assert.Equal(new[] { "still-pending" }, pending.Select(item => item.Id));
     }
 
-    [Fact]
-    public void PublishAttachmentStateAsync_DuringGenerationPublishesImmediately()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PublishAttachmentStateAsync_DuringGenerationPublishesStatusAndErrorState(bool isError)
     {
         var assembly = LoadBuiltExtensionAssembly();
         var hostType = assembly.GetType("ContextRelay.VSExtension.Services.ContextRelayHost", throwOnError: true)!;
         var host = RuntimeHelpers.GetUninitializedObject(hostType);
         var stateType = assembly.GetType("ContextRelay.VSExtension.Services.ContextRelayHostState", throwOnError: true)!;
         var state = Activator.CreateInstance(stateType, nonPublic: true)!;
+        stateType.GetProperty("IsStatusError")!.SetValue(state, !isError);
         var stateField = hostType.GetField("state", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var pendingField = hostType.GetField("pendingAttachments", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var pendingSyncField = hostType.GetField("pendingAttachmentsSync", BindingFlags.Instance | BindingFlags.NonPublic)!;
@@ -306,9 +309,10 @@ public sealed class FilePickerMentionFormattingTests
         machineField.SetValue(host, machine);
 
         var method = hostType.GetMethod("PublishAttachmentStateAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        var task = Assert.IsAssignableFrom<Task>(method.Invoke(host, new object[] { "updated" }));
+        var task = Assert.IsAssignableFrom<Task>(method.Invoke(host, new object[] { "updated", isError }));
         Assert.True(task.IsCompletedSuccessfully);
         Assert.Equal("updated", stateType.GetProperty("StatusMessage")!.GetValue(state));
+        Assert.Equal(isError, stateType.GetProperty("IsStatusError")!.GetValue(state));
         var published = Assert.IsAssignableFrom<IReadOnlyList<ResolvedAttachment>>(stateType.GetProperty("PendingAttachments")!.GetValue(state));
         Assert.Single(published);
         machine.Complete(request);
