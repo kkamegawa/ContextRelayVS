@@ -146,6 +146,7 @@ public sealed class EmbeddedSearchServiceTests
     [Fact]
     public async Task TryRunIfCurrent_SerializesPublicationWithInvalidation()
     {
+        var cancellationToken = TestContext.Current.CancellationToken;
         var service = CreateService(new CountingHttpMessageHandler());
         var generation = service.Generation;
         using var publishEntered = new ManualResetEventSlim();
@@ -157,26 +158,26 @@ public sealed class EmbeddedSearchServiceTests
         var publication = Task.Run(() => service.TryRunIfCurrent(generation, () =>
         {
             publishEntered.Set();
-            if (!releasePublish.Wait(TimeSpan.FromSeconds(5)))
+            if (!releasePublish.Wait(TimeSpan.FromSeconds(5), cancellationToken))
             {
                 throw new TimeoutException("The test did not release the publication callback.");
             }
 
             published = true;
-        }));
+        }), cancellationToken);
 
         try
         {
-            Assert.True(publishEntered.Wait(TimeSpan.FromSeconds(5)));
+            Assert.True(publishEntered.Wait(TimeSpan.FromSeconds(5), cancellationToken));
             var invalidation = Task.Run(() =>
             {
                 invalidationStarted.Set();
                 service.Invalidate();
                 invalidationCompleted.Set();
-            });
+            }, cancellationToken);
 
-            Assert.True(invalidationStarted.Wait(TimeSpan.FromSeconds(5)));
-            Assert.False(invalidationCompleted.Wait(TimeSpan.FromMilliseconds(100)));
+            Assert.True(invalidationStarted.Wait(TimeSpan.FromSeconds(5), cancellationToken));
+            Assert.False(invalidationCompleted.Wait(TimeSpan.FromMilliseconds(100), cancellationToken));
 
             releasePublish.Set();
             Assert.True(await publication);
