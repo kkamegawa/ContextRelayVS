@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Reflection;
@@ -107,6 +109,77 @@ public sealed class EmbeddedHostLifecycleTests
         var next = await fixture.Service.SearchAsync(fixture.CreateRequest(), TestContext.Current.CancellationToken);
         Assert.False(next.FromCache);
         Assert.Equal(2, fixture.Handler.CallCount);
+    }
+
+    [Fact]
+    public async Task StopBeforeTheRequestStarts_NeverAsksForAToken()
+    {
+        using var fixture = new HostFixture();
+        // Authentication never blocks here, so a lost Stop fails the assertions instead of hanging.
+        fixture.Auth.Release.TrySetResult(true);
+        Task<object>? pending = null;
+        await fixture.WithGateHeldAsync(() =>
+        {
+            pending = fixture.SubmitAsync("/embedded renewal");
+            Assert.False(pending.IsCompleted);
+            fixture.Invoke("StopGeneration");
+            return Task.CompletedTask;
+        });
+        Assert.NotNull(pending);
+        var state = await pending.WaitAsync(TestContext.Current.CancellationToken);
+
+        Assert.False(fixture.Auth.Started.Task.IsCompleted);
+        Assert.Equal(0, fixture.Handler.CallCount);
+        Assert.Contains("stopp", Status(state), StringComparison.OrdinalIgnoreCase);
+
+        // The earlier Stop must not cancel the next submission.
+        Assert.Single(Results(await fixture.SubmitAsync("/embedded renewal")));
+    }
+
+    [Fact]
+    public async Task StopAfterViewModelExposesStop_CancelsBeforeHostSubmissionAndDoesNotAffectNext()
+    {
+        using var fixture = new HostFixture();
+        fixture.Auth.Release.TrySetResult(true);
+        using var viewModel = fixture.CreateComposer();
+        var viewModelType = viewModel.GetType();
+        viewModelType.GetField("queryText", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(viewModel, "/embedded renewal");
+
+        var command = viewModelType.GetProperty("SearchCommand")!.GetValue(viewModel)!;
+        var execute = command.GetType().GetMethods()
+            .Single(method => method.Name == "ExecuteAsync" && method.GetParameters().Length == 3);
+        var primaryText = viewModelType.GetProperty("PrimaryActionButtonText")!;
+        var stopText = Assert.IsType<string>(viewModelType.GetProperty("StopGenerationButtonText")!.GetValue(viewModel));
+        var searchText = Assert.IsType<string>(viewModelType.GetProperty("SearchButtonText")!.GetValue(viewModel));
+        Assert.False(string.IsNullOrWhiteSpace(stopText));
+        Assert.NotEqual(searchText, stopText);
+        var stopIssued = false;
+        var notifyPropertyChanged = Assert.IsAssignableFrom<INotifyPropertyChanged>(viewModel);
+        notifyPropertyChanged.PropertyChanged += (_, args) =>
+        {
+            if (!stopIssued && args.PropertyName == "PrimaryActionButtonText" && Equals(primaryText.GetValue(viewModel), stopText))
+            {
+                stopIssued = true;
+                var stop = (Task)execute.Invoke(command, new object?[] { null, null, TestContext.Current.CancellationToken })!;
+                Assert.True(stop.IsCompletedSuccessfully);
+            }
+        };
+
+        var submission = (Task)execute.Invoke(command, new object?[] { null, null, TestContext.Current.CancellationToken })!;
+        await submission.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        Assert.True(stopIssued);
+        Assert.False(fixture.Auth.Started.Task.IsCompleted);
+        Assert.Equal(0, fixture.Handler.CallCount);
+        Assert.Contains("stopp", Status(fixture.GetField("state")!), StringComparison.OrdinalIgnoreCase);
+
+        // The captured Stop epoch is per submission, so the prior Stop does not block the next request.
+        var nextSubmission = (Task)execute.Invoke(command, new object?[] { null, null, TestContext.Current.CancellationToken })!;
+        await nextSubmission.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        Assert.True(fixture.Auth.Started.Task.IsCompleted);
+        Assert.Equal(1, fixture.Handler.CallCount);
     }
 
     [Fact]
@@ -252,13 +325,16 @@ public sealed class EmbeddedHostLifecycleTests
 
         // The first shared-source search creates the workspace cache; /embedded runs while it exists.
         await fixture.SubmitAsync("/mail first");
-        await fixture.SubmitAsync("/embedded renewal");
+        var embedded = await fixture.SubmitAsync("/embedded renewal");
+        Assert.Equal(ContextSource.SharePointEmbedded, Assert.Single(Results(embedded)).Source);
+        Assert.Equal(1, fixture.Service.CachedEntryCount);
         await fixture.SubmitAsync("/mail second");
 
         var snapshot = await File.ReadAllTextAsync(fixture.SnapshotPath, TestContext.Current.CancellationToken);
         Assert.Contains("mail-only-title", snapshot, StringComparison.Ordinal);
         Assert.DoesNotContain("embedded-only-extract", snapshot, StringComparison.Ordinal);
-        Assert.DoesNotContain("SharePointEmbedded", snapshot, StringComparison.Ordinal);
+        // Neither a cache key nor item metadata may carry the container type.
+        Assert.DoesNotContain(fixture.Settings.EmbeddedSources[0].ContainerTypeId, snapshot, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -369,7 +445,12 @@ public sealed class EmbeddedHostLifecycleTests
         public Task<object> SubmitAsync(string input) =>
             InvokeAsync("SubmitQueryAsync", input, null!, TestContext.Current.CancellationToken);
 
-        public Task<object> SearchAsync(CancellationToken token) => InvokeAsync("HandleEmbeddedCommandAsync", "/embedded renewal", SlashCommandRouter.Parse("/embedded renewal"), token);
+        public Task WithGateHeldAsync(Func<Task> action) => gate.ExecuteAsync(action, TestContext.Current.CancellationToken);
+
+        public Task<object> SearchAsync(CancellationToken token) => InvokeAsync(
+            "HandleEmbeddedCommandAsync", "/embedded renewal", SlashCommandRouter.Parse("/embedded renewal"),
+            Assert.IsType<int>(GetField("stopRequestCount")), token);
+
         public object? GetField(string name) => hostType.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(host);
         public void SetField(string name, object value) => hostType.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(host, value);
         public object? Invoke(string name, params object[] args) => hostType.GetMethod(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.Invoke(host, args);

@@ -965,6 +965,7 @@ internal sealed class ContextRelayWindowViewModel : NotifyPropertyChangedObject,
         // would move keyboard focus away, and WPF does not restore it when the control is enabled
         // again. Other routes keep the ordinary disabled-while-busy state.
         var stoppable = IsStoppableRoute(query);
+        var stopRequestEpoch = host.CaptureStopRequestEpoch();
         if (stoppable)
         {
             isChatRequestActive = true;
@@ -975,7 +976,10 @@ internal sealed class ContextRelayWindowViewModel : NotifyPropertyChangedObject,
 
         try
         {
-            await RunBusyAsync(async () => { await host.SubmitQueryAsync(query, clientContext, ct).ConfigureAwait(false); }).ConfigureAwait(false);
+            await RunBusyAsync(async () =>
+            {
+                await host.SubmitQueryAtStopEpochAsync(query, clientContext, stopRequestEpoch, ct).ConfigureAwait(false);
+            }).ConfigureAwait(false);
         }
         finally
         {

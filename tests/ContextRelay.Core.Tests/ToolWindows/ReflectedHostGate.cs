@@ -49,6 +49,9 @@ internal sealed class ReflectedHostGate : IDisposable, IAsyncDisposable
 
     public static ReflectedHostGate Create(Type hostType) => new(hostType);
 
+    public Task ExecuteAsync(Func<Task> action, CancellationToken token) =>
+        (Task)executeAsync.Invoke(Value, new object[] { action, token })!;
+
     /// <summary>
     /// Creates a gate and holds its only slot until the returned instance is disposed, so a request that
     /// waits on the gate stays in flight. Waiters must be cancelled before disposal: releasing the slot
@@ -67,7 +70,7 @@ internal sealed class ReflectedHostGate : IDisposable, IAsyncDisposable
                 entered.TrySetResult(true);
                 await releaseSignal.Task.ConfigureAwait(false);
             };
-            gate.holding = (Task)gate.executeAsync.Invoke(gate.Value, new object[] { hold, CancellationToken.None })!;
+            gate.holding = gate.ExecuteAsync(hold, CancellationToken.None);
             var completed = await Task.WhenAny(entered.Task, gate.holding).WaitAsync(TestContext.Current.CancellationToken);
             if (completed == gate.holding)
             {

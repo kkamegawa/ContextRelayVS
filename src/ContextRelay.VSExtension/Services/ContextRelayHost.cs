@@ -89,6 +89,9 @@ internal sealed class ContextRelayHost : IDisposable
     private CancellationTokenSource? activeChatRequestCancellation;
     // Guarded by activeChatRequestSync, so StopGeneration cancels an in-flight /embedded request too.
     private CancellationTokenSource? activeEmbeddedRequestCancellation;
+    // Counts Stop clicks, so one that arrives while a submission still waits for gate or settings,
+    // before there is a request to cancel, is not lost.
+    private int stopRequestCount;
     private readonly EmbeddedSearchService embeddedSearchService;
     private string? embeddedSettingsFingerprint;
     // The source used by the next /embedded request; Esc in the selector clears it.
@@ -368,9 +371,22 @@ internal sealed class ContextRelayHost : IDisposable
         }, disposeCancellation.Token);
     }
 
-    public async Task<ContextRelayHostState> SubmitQueryAsync(
+    /// <summary>Captures the current Stop generation before the view model exposes its Stop action.</summary>
+    public int CaptureStopRequestEpoch() => Volatile.Read(ref stopRequestCount);
+
+    public Task<ContextRelayHostState> SubmitQueryAsync(
         string input,
         IClientContext? clientContext = null,
+        CancellationToken cancellationToken = default)
+    {
+        return SubmitQueryAtStopEpochAsync(input, clientContext, CaptureStopRequestEpoch(), cancellationToken);
+    }
+
+    /// <summary>Submits a query using the Stop generation captured before the Stop action became visible.</summary>
+    public async Task<ContextRelayHostState> SubmitQueryAtStopEpochAsync(
+        string input,
+        IClientContext? clientContext,
+        int stopRequestsAtSubmission,
         CancellationToken cancellationToken = default)
     {
         RouteTarget? submittedRoute = null;
@@ -402,7 +418,7 @@ internal sealed class ContextRelayHost : IDisposable
                 // and its own dedicated token instead of the shared one below.
                 if (route.Target == RouteTarget.SharePointEmbedded)
                 {
-                    return await HandleEmbeddedCommandAsync(trimmed, route, cancellationToken).ConfigureAwait(false);
+                    return await HandleEmbeddedCommandAsync(trimmed, route, stopRequestsAtSubmission, cancellationToken).ConfigureAwait(false);
                 }
 
                 if (route.IsEmpty)
@@ -1405,6 +1421,7 @@ internal sealed class ContextRelayHost : IDisposable
         chatRequestStateMachine.Stop();
         lock (activeChatRequestSync)
         {
+            stopRequestCount++;
             activeChatRequestCancellation?.Cancel();
             activeEmbeddedRequestCancellation?.Cancel();
         }
@@ -1980,6 +1997,7 @@ internal sealed class ContextRelayHost : IDisposable
     private async Task<ContextRelayHostState> HandleEmbeddedCommandAsync(
         string originalInput,
         SlashCommandParseResult route,
+        int stopRequestsAtSubmission,
         CancellationToken cancellationToken)
     {
         var requestGeneration = embeddedSearchService.Generation;
@@ -2028,6 +2046,13 @@ internal sealed class ContextRelayHost : IDisposable
             ContextRelayAccessToken token;
             try
             {
+                // A Stop clicked before this point must not open a consent prompt.
+                if (Volatile.Read(ref stopRequestCount) != stopRequestsAtSubmission)
+                {
+                    await requestCancellation.CancelAsync().ConfigureAwait(false);
+                }
+
+                requestCancellation.Token.ThrowIfCancellationRequested();
                 token = await authProvider.Value.GetEmbeddedAccessTokenAsync(authSettings, requestCancellation.Token).ConfigureAwait(false);
             }
             catch (ContextRelayAuthenticationException ex)

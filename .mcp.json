@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "spe": {
+      "command": "node",
+      "args": [
+        "scripts/spe-mcp.cjs"
+      ],
+      "env": {
+        "AZURE_CONFIG_DIR": "${AZURE_CONFIG_DIR:-}"
+      }
+    }
+  }
+}

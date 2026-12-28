@@ -73,6 +73,13 @@ Use this checklist against a Visual Studio Experimental Instance before publishi
 9. Submit a query and confirm history appears in `%LocalAppData%\ContextRelay\shared\chat-history.json`.
 10. With the VS Code extension running, verify snippet/history changes propagate both directions.
 
+## SharePoint Embedded, tabs and Markdown (Issue #223)
+
+1. Run the SharePoint Embedded validation in [validation-guide.md](validation-guide.md), including both Options pages.
+2. Send a chat message, then run `/mail test`. Confirm the selected tab follows the action and the inactive tab shows a new-item count.
+3. Type a prompt, press Shift+Enter, type a second line and press Enter. Confirm one request with two lines is sent. With a Japanese IME, confirm Enter only commits the conversion.
+4. Ask for an answer with a heading, a nested list, a quote, a long code line, a table and a link. Confirm text is selectable, code and tables wrap, the mouse wheel scrolls the list over every block and the link appears as a button below the answer.
+
 ## Handoff flow
 
 1. Generate handoff docs with a solution open.

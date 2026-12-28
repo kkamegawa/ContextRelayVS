@@ -56,6 +56,18 @@ Consecutive `/workiq` turns keep using the last returned Work IQ `contextId`. Ru
 
 ContextRelay also sends local time-zone metadata with each request so time-sensitive prompts such as "today" and "this week" are grounded correctly.
 
+## Work IQ REST and A2A as a retrieval source
+
+Work IQ was evaluated as an alternative provider for `/embedded`. No Work IQ provider was added.
+
+| Option | What it returns | Fit for `/embedded` |
+|---|---|---|
+| Copilot Retrieval API with `dataSource: sharePointEmbedded` (used) | Permission-trimmed text extracts with source links for one container type | Extracts can be previewed, pinned and used as grounding without rewriting |
+| Work IQ REST API | A conversational request and response that Work IQ composes | A synthesized answer is not a raw retrieval extract, and the request is not scoped to a configured container type in ContextRelay |
+| Work IQ A2A (used by `/workiq`) | A delegated agent task whose result is a synthesized reply | Same as REST; `/workiq` remains the way to ask Work IQ questions |
+
+Pinned SharePoint Embedded text is never sent to Work IQ. Work IQ MCP and external agent requirements are out of scope. Reconsider this decision if Work IQ offers raw, permission-trimmed extracts that can be limited to a container type. See Microsoft's [Work IQ API overview](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/work-iq/api-overview) and [ADR 0001](adr/0001-sharepoint-embedded-retrieval.md).
+
 ## Debug logging
 
 Enable **Work IQ debug logging** under **Tools > Options > ContextRelay > General** to write structural metadata to the **ContextRelay Debug** pane.

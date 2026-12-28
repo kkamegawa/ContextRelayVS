@@ -56,6 +56,18 @@ Content-Type: application/json
 
 ContextRelay は "today" や "this week" のような時間依存クエリを正しく解釈できるよう、各リクエストにローカルのタイムゾーン情報も付加します。
 
+## 検索元としての Work IQ REST と A2A の評価
+
+`/embedded` の代替プロバイダーとして Work IQ を評価しました。Work IQ プロバイダーは追加していません。
+
+| 選択肢 | 返す内容 | `/embedded` への適合 |
+|---|---|---|
+| `dataSource: sharePointEmbedded` を指定した Copilot Retrieval API (採用) | 1 つのコンテナー タイプに対する、権限で絞り込まれたテキストの抽出文と参照リンク | 抽出文を書き換えずにプレビュー、ピン留め、グラウンディングに使える |
+| Work IQ REST API | Work IQ が組み立てる会話形式の要求と応答 | 合成された回答は生の検索抽出文ではなく、ContextRelay で設定したコンテナー タイプに要求を限定できない |
+| Work IQ A2A (`/workiq` で使用) | 結果が合成された返答になる、委任されたエージェント タスク | REST と同じ。Work IQ への質問は引き続き `/workiq` を使う |
+
+ピン留めした SharePoint Embedded のテキストは Work IQ に送信しません。Work IQ MCP と外部エージェントの要件は対象外です。Work IQ が、コンテナー タイプに限定できる、権限で絞り込まれた生の抽出文を提供するようになった場合は見直します。Microsoft の [Work IQ API overview](https://learn.microsoft.com/ja-jp/microsoft-365/copilot/extensibility/work-iq/api-overview) と [ADR 0001](adr/0001-sharepoint-embedded-retrieval_ja.md) を参照してください。
+
 ## デバッグ ログ
 
 **Tools > Options > ContextRelay > General** で **Work IQ debug logging** を有効にすると、**ContextRelay Debug** ペインに構造メタデータを書き込みます。
