@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -16,6 +16,9 @@ namespace ContextRelay.Core.Embedded;
 /// </summary>
 public sealed class EmbeddedSearchRequest
 {
+    /// <summary>When set, keep the generation captured before authentication through retrieval.</summary>
+    public long? ExpectedGeneration { get; set; }
+
     public string AccessToken { get; set; } = string.Empty;
 
     /// <summary>The MSAL home account identifier (<c>oid.tid</c>) that isolates cache entries per account and tenant.</summary>
@@ -89,13 +92,36 @@ public sealed class EmbeddedSearchService
 
     public bool IsCurrent(long requestGeneration) => Generation == requestGeneration;
 
+    /// <summary>
+    /// Runs a synchronous state update only while its request generation is current.
+    /// The action and invalidation share the cache lock, so invalidation cannot occur between
+    /// the generation check and the update. Never wait on the host gate inside the action.
+    /// </summary>
+    public bool TryRunIfCurrent(long requestGeneration, Action action)
+    {
+        if (action is null)
+        {
+            throw new ArgumentNullException(nameof(action));
+        }
+
+        lock (cacheLock)
+        {
+            if (!IsCurrent(requestGeneration))
+            {
+                return false;
+            }
+
+            action();
+            return true;
+        }
+    }
+
     /// <summary>Drops cached results and makes every in-flight request stale.</summary>
     public void Invalidate()
     {
-        Interlocked.Increment(ref generation);
         lock (cacheLock)
         {
-            cache.Clear();
+            InvalidateLocked();
         }
     }
 
@@ -120,9 +146,9 @@ public sealed class EmbeddedSearchService
             }
 
             lastAccountKey = normalized;
+            InvalidateLocked();
         }
 
-        Invalidate();
         return true;
     }
 
@@ -158,10 +184,15 @@ public sealed class EmbeddedSearchService
             throw new ArgumentNullException(nameof(request));
         }
 
-        var requestGeneration = Generation;
+        var requestGeneration = request.ExpectedGeneration ?? Generation;
         var key = BuildCacheKey(request.AccountKey, request.EndpointKey, request.Source.ContainerTypeId, request.MaxResults, request.Query);
         lock (cacheLock)
         {
+            if (!IsCurrent(requestGeneration))
+            {
+                return new EmbeddedSearchOutcome(Array.Empty<ContextItem>(), requestGeneration, fromCache: false, isStale: true);
+            }
+
             if (cache.TryGetValue(key, out var cached))
             {
                 return new EmbeddedSearchOutcome(CloneItems(cached, cacheHit: true), requestGeneration, fromCache: true, isStale: false);
@@ -198,6 +229,12 @@ public sealed class EmbeddedSearchService
                 MaxEntries = Math.Max(1, maxEntries)
             },
             clock);
+    }
+
+    private void InvalidateLocked()
+    {
+        Interlocked.Increment(ref generation);
+        cache.Clear();
     }
 
     private ContextItem[] CloneItems(IEnumerable<ContextItem> items, bool cacheHit)

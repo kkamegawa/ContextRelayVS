@@ -68,6 +68,43 @@ public sealed class SlashCommandSuggestionInteractionTests
     }
 
     [Fact]
+    public void OpenPopup_TracksEmbeddedActivationWithoutEditingTheQuery()
+    {
+        var assembly = LoadBuiltExtensionAssembly();
+        var hostType = assembly.GetType("ContextRelay.VSExtension.Services.ContextRelayHost", true)!;
+        var loggerType = assembly.GetType("ContextRelay.VSExtension.Services.ContextRelayOutputLogger", true)!;
+        var viewModelType = assembly.GetType("ContextRelay.VSExtension.ToolWindows.ContextRelayWindowViewModel", true)!;
+        var stateType = assembly.GetType("ContextRelay.VSExtension.Services.ContextRelayHostState", true)!;
+        const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
+        var host = RuntimeHelpers.GetUninitializedObject(hostType);
+        hostType.GetField("logger", PrivateInstance)!.SetValue(host, RuntimeHelpers.GetUninitializedObject(loggerType));
+        hostType.GetField("draftQuerySync", PrivateInstance)!.SetValue(host, new object());
+        using var viewModel = (IDisposable)Activator.CreateInstance(viewModelType, new[] { host })!;
+        var state = Activator.CreateInstance(stateType, nonPublic: true)!;
+        var applyState = viewModelType.GetMethod("ApplyState", PrivateInstance)!;
+        var query = viewModelType.GetProperty("QueryText")!;
+        var popup = viewModelType.GetProperty("IsCommandPopupOpen")!;
+        string[] Commands() => ((object[])viewModelType.GetProperty("CommandSuggestions")!.GetValue(viewModel)!)
+            .Select(item => (string)item.GetType().GetProperty("Name")!.GetValue(item)!).ToArray();
+
+        query.SetValue(viewModel, "/");
+        SetState(stateType, state, "QueryText", "/");
+        Assert.True((bool)popup.GetValue(viewModel)!);
+        Assert.DoesNotContain("/embedded", Commands());
+        SetState(stateType, state, "IsEmbeddedActive", true);
+        applyState.Invoke(viewModel, new[] { state });
+        Assert.Contains("/embedded", Commands());
+
+        query.SetValue(viewModel, "/emb");
+        SetState(stateType, state, "QueryText", "/emb");
+        Assert.Equal("/embedded", Assert.Single(Commands()));
+        SetState(stateType, state, "IsEmbeddedActive", false);
+        applyState.Invoke(viewModel, new[] { state });
+        Assert.Empty(Commands());
+        Assert.False((bool)popup.GetValue(viewModel)!);
+    }
+
+    [Fact]
     public void StreamingStateUpdate_PreservesUnchangedCollectionsAndCommands()
     {
         var assembly = LoadBuiltExtensionAssembly();

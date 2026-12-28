@@ -754,6 +754,7 @@ internal sealed class ContextRelayWindowViewModel : NotifyPropertyChangedObject,
 
             UpdateUnseenCounts(resultsChanged, previousChatCount, previousPinCount, collectionLanguageChanged);
             workspaceFiles = state.WorkspaceFiles;
+            var embeddedActivationChanged = isEmbeddedActive != state.IsEmbeddedActive;
             isEmbeddedActive = state.IsEmbeddedActive;
             embeddedSources = state.EmbeddedSources;
             selectedEmbeddedContainerTypeId = state.SelectedEmbeddedContainerTypeId;
@@ -768,11 +769,9 @@ internal sealed class ContextRelayWindowViewModel : NotifyPropertyChangedObject,
                 commandSuggestionWindowStart = 0;
                 IsCommandPopupOpen = false;
             }
-            else if (collectionLanguageChanged && IsCommandPopupOpen)
+            else if (IsCommandPopupOpen && (collectionLanguageChanged || embeddedActivationChanged))
             {
-                // The query is unchanged, so the popup would otherwise keep showing suggestion
-                // descriptions and help text built in the previous UI language.
-                RebuildCommandSuggestionsForLanguageChange();
+                RebuildOpenCommandSuggestions();
             }
         }
         finally
@@ -1066,10 +1065,9 @@ internal sealed class ContextRelayWindowViewModel : NotifyPropertyChangedObject,
     }
 
     /// <summary>
-    /// Rebuilds an already-open popup's suggestions after a UI language change, so their descriptions and
-    /// header text follow the new language instead of staying in the language they were typed in.
+    /// Refreshes the open popup when the language or available commands change without typing.
     /// </summary>
-    private void RebuildCommandSuggestionsForLanguageChange()
+    private void RebuildOpenCommandSuggestions()
     {
         // A suggestion's Name (the literal command or file token) is language-invariant, unlike its
         // localized Description, so it identifies the same row across a rebuild.
@@ -1092,16 +1090,13 @@ internal sealed class ContextRelayWindowViewModel : NotifyPropertyChangedObject,
         var reselected = selectedName is null
             ? null
             : commandSuggestions.FirstOrDefault(suggestion => string.Equals(suggestion.Name, selectedName, StringComparison.Ordinal));
-        SelectedCommandSuggestion = reselected ?? commandSuggestions[0];
-        commandSuggestionWindowStart = Math.Min(
-            commandSuggestionWindowStart,
-            Math.Max(0, commandSuggestions.Count - MaxVisibleCommandSuggestions));
-        UpdateVisibleCommandSuggestions();
+        // Removing a command can move the selected row outside the previous visible window.
+        SelectCommandSuggestion(reselected is null ? 0 : IndexOf(commandSuggestions, reselected));
         CommandPopupHeaderText = IsFileMentionSuggestion(commandSuggestions[0])
             ? ContextRelayLocalizedStrings.FileMentionPopupHeaderText
             : ContextRelayLocalizedStrings.CommandPopupHeaderText;
         RaiseNotifyPropertyChangedEvent(nameof(CommandPopupHeaderText));
-        host.LogUiDiagnostic($"RebuildCommandSuggestionsForLanguageChange updated count={commandSuggestions.Count}");
+        host.LogUiDiagnostic($"RebuildOpenCommandSuggestions updated count={commandSuggestions.Count}");
     }
 
     private void UpdateTransientHelpText()

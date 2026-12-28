@@ -236,7 +236,7 @@ internal static class SafeMarkdownParser
 
         var builder = new StringBuilder();
         AppendInlines(container, builder, context);
-        return StripTags(builder.ToString()).Trim();
+        return builder.ToString().Trim();
     }
 
     private static void AppendInlines(ContainerInline container, StringBuilder builder, ParseContext context)
@@ -246,7 +246,9 @@ internal static class SafeMarkdownParser
             switch (inline)
             {
                 case LiteralInline literal:
-                    builder.Append(literal.Content.ToString());
+                    // With HTML disabled, raw tags are literal text. Strip them here so code spans
+                    // later in the same paragraph retain their angle-bracket content.
+                    builder.Append(StripTags(literal.Content.ToString()));
                     break;
                 case CodeInline code:
                     builder.Append('`').Append(code.Content).Append('`');
