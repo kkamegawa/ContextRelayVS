@@ -22,6 +22,36 @@ public sealed class InProcPackageVsixPackagingTests
     private const string VsxNamespace = "http://schemas.microsoft.com/developer/vsx-schema/2011";
 
     [Fact]
+    public void HybridProjectReference_UsesPackageFrameworkWithoutGlobalFrameworkOverride()
+    {
+        var repositoryRoot = FindRepositoryRoot();
+        var extensionProject = XDocument.Load(Path.Combine(
+            repositoryRoot, "src", "ContextRelay.VSExtension", "ContextRelay.VSExtension.csproj"));
+        var packageProject = XDocument.Load(Path.Combine(
+            repositoryRoot, "src", "ContextRelay.VSExtension.Package", "ContextRelay.VSExtension.Package.csproj"));
+
+        var packageFramework = packageProject.Root!
+            .Elements("PropertyGroup")
+            .Elements("TargetFramework")
+            .Single()
+            .Value;
+        Assert.Equal("net48", packageFramework);
+
+        var packageReference = extensionProject.Root!
+            .Elements("ItemGroup")
+            .Elements("ProjectReference")
+            .Single(reference => reference.Attribute("Include")?.Value.EndsWith(
+                "ContextRelay.VSExtension.Package.csproj",
+                StringComparison.OrdinalIgnoreCase) == true);
+
+        Assert.Null(packageReference.Attribute("SetTargetFramework"));
+        Assert.Equal("TargetFramework", packageReference.Attribute("GlobalPropertiesToRemove")?.Value);
+        Assert.Equal("true", packageReference.Attribute("SkipGetTargetFrameworkProperties")?.Value);
+        Assert.Equal("false", packageReference.Element("ReferenceOutputAssembly")?.Value);
+        Assert.Equal(string.Empty, packageReference.Element("IncludeOutputGroupsInVSIX")?.Value);
+    }
+
+    [Fact]
     public void BuiltVsix_RegistersBothLegacyOptionsPagesWithReadableNames()
     {
         var vsixPath = BuiltExtensionArtifactLocator.ResolveExtensionArtifactPath("ContextRelay.VSExtension.vsix");
@@ -219,6 +249,17 @@ public sealed class InProcPackageVsixPackagingTests
     {
         var entry = archive.GetEntry(entryName);
         Assert.True(entry is not null, $"Built VSIX is missing required entry '{entryName}'.");
+    }
+
+    private static string FindRepositoryRoot()
+    {
+        var current = new DirectoryInfo(AppContext.BaseDirectory);
+        while (current is not null && !File.Exists(Path.Combine(current.FullName, "ContextRelayVS.sln")))
+        {
+            current = current.Parent;
+        }
+
+        return current?.FullName ?? throw new DirectoryNotFoundException("Repository root was not found.");
     }
 
     private static void AssertOptionPageRegistration(string pkgdef, string pageName)

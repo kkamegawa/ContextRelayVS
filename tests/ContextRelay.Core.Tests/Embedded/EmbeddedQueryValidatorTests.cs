@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using ContextRelay.Core.Adapters;
 using ContextRelay.Core.Auth;
 using ContextRelay.Core.Embedded;
@@ -164,9 +164,27 @@ public sealed class EmbeddedQueryValidatorTests
         Assert.Equal(EmbeddedSourceError.ContainerTypeIdDuplicate, entries[1].ContainerTypeIdError);
         Assert.Equal(EmbeddedSourceError.NameRequired, entries[2].NameError);
         Assert.Equal(EmbeddedSourceError.NameTooLong, entries[3].NameError);
-        Assert.Equal(EmbeddedSourceError.ContainerTypeIdDuplicate, entries[3].ContainerTypeIdError);
+        Assert.Equal(EmbeddedSourceError.None, entries[3].ContainerTypeIdError);
         Assert.Equal(FinanceId, entries[3].Normalized.ContainerTypeId);
         Assert.Equal(EmbeddedSourceError.ContainerTypeIdInvalid, entries[4].ContainerTypeIdError);
+    }
+
+    [Fact]
+    public void InvalidSources_DoNotReserveAValidNameOrContainerId()
+    {
+        var activation = EmbeddedActivation.Evaluate(CreateSettings(true,
+            Source("", "{" + LegalId + "}"),
+            Source(" LEGAL ", "invalid"),
+            Source("Legal", LegalId),
+            Source("legal", FinanceId),
+            Source("Finance", LegalId),
+            Source("Finance", FinanceId)));
+
+        Assert.True(activation.IsActive);
+        Assert.Equal(4, activation.InvalidSourceCount);
+        Assert.Collection(activation.ValidSources,
+            source => Assert.Equal(LegalId, source.ContainerTypeId),
+            source => Assert.Equal(FinanceId, source.ContainerTypeId));
     }
 
     [Fact]

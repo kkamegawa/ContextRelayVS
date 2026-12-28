@@ -125,8 +125,8 @@ Get-Content $log | Select-String -Pattern "ContextRelay|Package|Error" | Select-
 
 **Resolution**:
 ```powershell
-# Uninstall from main instance
-& 'C:\Program Files\Microsoft Visual Studio\18\Insiders\Common7\IDE\devenv.exe' /Uninstall-Extension ContextRelay.VSExtension
+# Uninstall from the selected instance
+& '<vs-install-dir>\Common7\IDE\VSIXInstaller.exe' '/instanceIds:<vs-instance-id>' '/uninstall:ContextRelayVS.KazushiKamegawa.d0dd4dd5-7d88-4b80-8d4d-9dd18fa4cf11'
 
 # Reinstall
 & '<vs-install-dir>\Common7\IDE\VSIXInstaller.exe' '/instanceIds:<vs-instance-id>' `
@@ -178,14 +178,11 @@ Remove-Item "$env:APPDATA\ContextRelay\settings.json"
 
 **Resolution**:
 ```powershell
-# Close all VS instances
-Get-Process devenv | Stop-Process -Force
+# Close the selected Visual Studio instance normally before continuing.
 
-# Clean temp files
-Remove-Item "$env:LOCALAPPDATA\Microsoft\VisualStudio\*\ComponentModelCache" -Recurse -Force -ErrorAction SilentlyContinue
-
-# Restart installation
-& 'C:\Program Files\Microsoft Visual Studio\18\Insiders\Common7\IDE\devenv.exe' /Repair
+# Retry installation for only the selected instance
+& '<vs-install-dir>\Common7\IDE\VSIXInstaller.exe' '/instanceIds:<vs-instance-id>' `
+  '<repo-root>\src\ContextRelay.VSExtension\bin\Debug\net10.0-windows10.0.22621.0\ContextRelay.VSExtension.vsix'
 ```
 
 ## Rollback Procedure
@@ -193,8 +190,8 @@ Remove-Item "$env:LOCALAPPDATA\Microsoft\VisualStudio\*\ComponentModelCache" -Re
 If the extension causes issues, uninstall using:
 
 ```powershell
-# Using devenv.exe
-& 'C:\Program Files\Microsoft Visual Studio\18\Insiders\Common7\IDE\devenv.exe' /Uninstall-Extension ContextRelay.VSExtension
+# Uninstall from the selected instance
+& '<vs-install-dir>\Common7\IDE\VSIXInstaller.exe' '/instanceIds:<vs-instance-id>' '/uninstall:ContextRelayVS.KazushiKamegawa.d0dd4dd5-7d88-4b80-8d4d-9dd18fa4cf11'
 
 # Or using Extension Manager
 # Tools > Extensions > Manage Extensions > Search "ContextRelay" > Uninstall > Restart

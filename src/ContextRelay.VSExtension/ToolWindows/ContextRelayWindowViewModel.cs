@@ -23,9 +23,15 @@ internal sealed class ContextRelayWindowViewModel : NotifyPropertyChangedObject,
 {
     // The preview cannot scroll itself to the newest output, so it shows the last few parsed blocks.
     private const int StreamingPreviewMaxBlocks = 8;
+    private const int StreamingPreviewMaxCharacters = 480;
+    private const int StreamingPreviewMaxLines = 12;
     private static readonly TimeSpan StreamingParseInterval = TimeSpan.FromMilliseconds(120);
     private readonly ObservableList<MarkdownBlockViewModel> streamingBlocks = new();
     private readonly System.Diagnostics.Stopwatch streamingParseClock = new();
+    private readonly object streamingPreviewSync = new();
+    private Timer? streamingPreviewTimer;
+    private long streamingPreviewTimerGeneration;
+    private bool streamingPreviewDisposed;
     private bool hasEarlierStreamingBlocks;
 
     private const int MaxVisibleCommandSuggestions = 4;
@@ -74,6 +80,7 @@ internal sealed class ContextRelayWindowViewModel : NotifyPropertyChangedObject,
     private IReadOnlyList<string> workspaceFiles = Array.Empty<string>();
     private bool isEmbeddedActive;
     private bool isApplyingState;
+    private bool hasAppliedInitialCollections;
     private string windowTitleText = ContextRelayLocalizedStrings.WindowTitleText;
     private bool isStreaming;
     private string streamingResponseText = string.Empty;
@@ -205,7 +212,15 @@ internal sealed class ContextRelayWindowViewModel : NotifyPropertyChangedObject,
         {
             if (streamingResponseText != value)
             {
-                streamingResponseText = value;
+                lock (streamingPreviewSync)
+                {
+                    if (streamingResponseText == value || streamingPreviewDisposed)
+                    {
+                        return;
+                    }
+
+                    streamingResponseText = value;
+                }
                 RaiseNotifyPropertyChangedEvent(nameof(StreamingResponseText));
                 UpdateStreamingBlocks();
             }
@@ -624,6 +639,11 @@ internal sealed class ContextRelayWindowViewModel : NotifyPropertyChangedObject,
     public void Dispose()
     {
         host.StateChanged -= OnHostStateChanged;
+        lock (streamingPreviewSync)
+        {
+            streamingPreviewDisposed = true;
+            CancelStreamingPreviewTimer();
+        }
     }
 
     private void OnHostStateChanged(object? sender, ContextRelayStateChangedEventArgs e)
@@ -661,22 +681,146 @@ internal sealed class ContextRelayWindowViewModel : NotifyPropertyChangedObject,
     /// the first text and a reset) and updates the preview blocks in place. An unclosed code fence parses
     /// as a code block that is still being written.
     /// </summary>
-    private void UpdateStreamingBlocks()
+    private void UpdateStreamingBlocks(bool force = false)
     {
-        var text = streamingResponseText;
-        var isReset = string.IsNullOrEmpty(text) || streamingBlocks.Count == 0;
-        if (!isReset && streamingParseClock.IsRunning && streamingParseClock.Elapsed < StreamingParseInterval)
+        lock (streamingPreviewSync)
+        {
+            if (streamingPreviewDisposed)
+            {
+                return;
+            }
+
+            var text = streamingResponseText;
+            var isReset = string.IsNullOrEmpty(text) || streamingBlocks.Count == 0;
+            if (!force && !isReset && streamingParseClock.IsRunning && streamingParseClock.Elapsed < StreamingParseInterval)
+            {
+                ScheduleStreamingPreviewFlush(StreamingParseInterval - streamingParseClock.Elapsed);
+                return;
+            }
+
+            CancelStreamingPreviewTimer();
+            streamingParseClock.Restart();
+            var blocks = SafeMarkdownParser.Parse(text).Blocks;
+            var visible = BuildStreamingPreview(blocks, out var previewWasTrimmed);
+            MarkdownBlockList.Update(streamingBlocks, visible);
+            HasEarlierStreamingBlocks = previewWasTrimmed;
+        }
+    }
+
+    private static MarkdownBlock[] BuildStreamingPreview(IReadOnlyList<MarkdownBlock> blocks, out bool wasTrimmed)
+    {
+        var selected = new List<MarkdownBlock>(Math.Min(blocks.Count, StreamingPreviewMaxBlocks));
+        var remainingCharacters = StreamingPreviewMaxCharacters;
+        var remainingLines = StreamingPreviewMaxLines;
+        var firstIndex = Math.Max(0, blocks.Count - StreamingPreviewMaxBlocks);
+        wasTrimmed = firstIndex > 0;
+
+        for (var index = blocks.Count - 1; index >= firstIndex && remainingCharacters > 0 && remainingLines > 0; index--)
+        {
+            var block = blocks[index];
+            var blockText = block.Text;
+            var lines = blockText.Split('\n');
+            if (lines.Length > remainingLines)
+            {
+                lines = lines.Skip(lines.Length - remainingLines).ToArray();
+                wasTrimmed = true;
+            }
+
+            blockText = string.Join("\n", lines);
+            remainingLines -= lines.Length;
+            if (blockText.Length > remainingCharacters)
+            {
+                var start = blockText.Length - remainingCharacters + 1;
+                if (start < blockText.Length && start > 0 &&
+                    char.IsLowSurrogate(blockText[start]) &&
+                    char.IsHighSurrogate(blockText[start - 1]))
+                {
+                    start++;
+                }
+
+                blockText = "…" + blockText.Substring(start);
+                wasTrimmed = true;
+                remainingCharacters = 0;
+            }
+            else
+            {
+                remainingCharacters -= blockText.Length;
+            }
+
+            selected.Add(new MarkdownBlock
+            {
+                Kind = block.Kind,
+                Level = block.Level,
+                Text = blockText,
+                ListDepth = block.ListDepth,
+                ListMarker = block.ListMarker,
+                QuoteDepth = block.QuoteDepth,
+                Language = block.Language
+            });
+        }
+
+        if (selected.Count < blocks.Count - firstIndex)
+        {
+            wasTrimmed = true;
+        }
+
+        selected.Reverse();
+        return selected.ToArray();
+    }
+
+    private void ScheduleStreamingPreviewFlush(TimeSpan delay)
+    {
+        if (streamingPreviewTimer is not null)
         {
             return;
         }
 
-        streamingParseClock.Restart();
-        var blocks = SafeMarkdownParser.Parse(text).Blocks;
-        var visible = blocks.Count > StreamingPreviewMaxBlocks
-            ? blocks.Skip(blocks.Count - StreamingPreviewMaxBlocks).ToArray()
-            : blocks;
-        MarkdownBlockList.Update(streamingBlocks, visible);
-        HasEarlierStreamingBlocks = blocks.Count > visible.Count;
+        var generation = ++streamingPreviewTimerGeneration;
+        streamingPreviewTimer = new Timer(
+            _ =>
+            {
+                try
+                {
+                    FlushStreamingPreview(generation);
+                }
+                catch (Exception ex)
+                {
+                    try
+                    {
+                        host.LogUiDiagnostic($"Streaming preview refresh failed: {ex.GetType().Name}");
+                    }
+                    catch
+                    {
+                        // A background timer must not surface a rendering failure as an unhandled process exception.
+                    }
+                }
+            },
+            null,
+            delay <= TimeSpan.Zero ? TimeSpan.Zero : delay,
+            Timeout.InfiniteTimeSpan);
+    }
+
+    private void FlushStreamingPreview(long generation)
+    {
+        lock (streamingPreviewSync)
+        {
+            if (streamingPreviewDisposed || generation != streamingPreviewTimerGeneration)
+            {
+                return;
+            }
+
+            streamingPreviewTimer?.Dispose();
+            streamingPreviewTimer = null;
+        }
+
+        UpdateStreamingBlocks(force: true);
+    }
+
+    private void CancelStreamingPreviewTimer()
+    {
+        streamingPreviewTimerGeneration++;
+        streamingPreviewTimer?.Dispose();
+        streamingPreviewTimer = null;
     }
 
     private void ApplyState(ContextRelayHostState state)
@@ -714,6 +858,11 @@ internal sealed class ContextRelayWindowViewModel : NotifyPropertyChangedObject,
                     .Select(key => key!),
                 StringComparer.Ordinal);
             var resultsChanged = !SearchResultsEqual(state.SearchResults);
+            var previousResultKeys = resultsChanged
+                ? new HashSet<string>(SearchResults.Select(current => current.Key), StringComparer.Ordinal)
+                : null;
+            var resultSetContainsNewItems = previousResultKeys is not null && state.SearchResults.Any(item =>
+                !previousResultKeys.Contains(ContextItemKeys.Build(item)));
             if (collectionLanguageChanged || resultsChanged)
             {
                 if (resultsChanged)
@@ -752,7 +901,11 @@ internal sealed class ContextRelayWindowViewModel : NotifyPropertyChangedObject,
                     .ToArray();
             }
 
-            UpdateUnseenCounts(resultsChanged, previousChatCount, previousPinCount, collectionLanguageChanged);
+            var isNewSearchResultSet = resultsChanged &&
+                !collectionLanguageChanged &&
+                (queryChanged || resultSetContainsNewItems);
+            UpdateUnseenCounts(isNewSearchResultSet, previousChatCount, previousPinCount, collectionLanguageChanged, !hasAppliedInitialCollections);
+            hasAppliedInitialCollections = true;
             workspaceFiles = state.WorkspaceFiles;
             var embeddedActivationChanged = isEmbeddedActive != state.IsEmbeddedActive;
             isEmbeddedActive = state.IsEmbeddedActive;
@@ -1194,20 +1347,20 @@ internal sealed class ContextRelayWindowViewModel : NotifyPropertyChangedObject,
     /// <summary>
     /// Counts what arrived in a tab the user is not looking at, so its header can show "(n)".
     /// </summary>
-    private void UpdateUnseenCounts(bool resultsChanged, int previousChatCount, int previousPinCount, bool languageChanged)
+    private void UpdateUnseenCounts(bool isNewSearchResultSet, int previousChatCount, int previousPinCount, bool languageChanged, bool isInitialState)
     {
-        if (resultsChanged && !languageChanged && selectedTabIndex != ResultsTabIndex)
+        if (!isInitialState && isNewSearchResultSet && !languageChanged && selectedTabIndex != ResultsTabIndex)
         {
             // A new search replaces the list, so every result in it is unseen.
             unseenResultCount = searchResults.Count;
         }
 
-        if (selectedTabIndex != ChatTabIndex && chatHistory.Count > previousChatCount)
+        if (!isInitialState && selectedTabIndex != ChatTabIndex && chatHistory.Count > previousChatCount)
         {
             unseenChatCount += chatHistory.Count - previousChatCount;
         }
 
-        if (selectedTabIndex != PinsTabIndex && snippets.Count > previousPinCount)
+        if (!isInitialState && selectedTabIndex != PinsTabIndex && snippets.Count > previousPinCount)
         {
             unseenPinCount += snippets.Count - previousPinCount;
         }
