@@ -99,6 +99,25 @@ public sealed class SafeMarkdownParserTests
         Assert.DoesNotContain(blocks, block => block.Text.Contains('<', StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void Parse_PreservesAngleBracketsInsideInlineCodeWhileDroppingHtml()
+    {
+        var (blocks, links) = Parse("Text with <b>tags</b>, `List<string>`, and `[literal]</b>`.");
+
+        Assert.Equal("Text with tags, `List<string>`, and `[literal]</b>`.", Assert.Single(blocks).Text);
+        Assert.Empty(links);
+    }
+
+    [Fact]
+    public void Parse_PreservesAngleBracketsInsideTableCodeAndLinkedCode()
+    {
+        var (blocks, links) = Parse("| Type | Link |\n| --- | --- |\n| `List<string>` | [`Task<int>`](javascript:alert(1)) |\n");
+
+        var table = Assert.Single(blocks);
+        Assert.Equal("| Type           | Link        |\n| -------------- | ----------- |\n| `List<string>` | `Task<int>` |", table.Text);
+        Assert.Empty(links);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]
