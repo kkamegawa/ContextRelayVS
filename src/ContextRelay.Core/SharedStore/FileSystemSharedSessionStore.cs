@@ -124,7 +124,7 @@ public sealed class FileSystemSharedSessionStore : ISharedSessionStore
         Directory.CreateDirectory(options.RootDirectory);
         using var lockHandle = await AcquireLockAsync(path, cancellationToken).ConfigureAwait(false);
 
-        var current = await ReadEnvelopeInternalAsync<TItem>(path, fileKind, cancellationToken).ConfigureAwait(false);
+        var current = await ReadEnvelopeInternalAsync<TItem>(path, cancellationToken, lockAlreadyHeld: true).ConfigureAwait(false);
         var nextItems = merge(current.Items);
         var envelope = CreateEnvelope(nextItems, current.ExtensionData);
         await WriteEnvelopeAsync(path, envelope, cancellationToken).ConfigureAwait(false);
@@ -136,10 +136,13 @@ public sealed class FileSystemSharedSessionStore : ISharedSessionStore
     private Task<SharedStoreEnvelope<TItem>> ReadEnvelopeAsync<TItem>(SharedStoreFileKind fileKind, CancellationToken cancellationToken)
     {
         var path = GetDataFilePath(fileKind);
-        return ReadEnvelopeInternalAsync<TItem>(path, fileKind, cancellationToken);
+        return ReadEnvelopeInternalAsync<TItem>(path, cancellationToken);
     }
 
-    private async Task<SharedStoreEnvelope<TItem>> ReadEnvelopeInternalAsync<TItem>(string path, SharedStoreFileKind fileKind, CancellationToken cancellationToken)
+    private async Task<SharedStoreEnvelope<TItem>> ReadEnvelopeInternalAsync<TItem>(
+        string path,
+        CancellationToken cancellationToken,
+        bool lockAlreadyHeld = false)
     {
         if (!File.Exists(path))
         {
@@ -155,7 +158,7 @@ public sealed class FileSystemSharedSessionStore : ISharedSessionStore
                 var envelope = await JsonSerializer.DeserializeAsync<SharedStoreEnvelope<TItem>>(stream, SerializerOptions, cancellationToken).ConfigureAwait(false);
                 if (envelope is null || envelope.SchemaVersion != SharedStoreOptions.CurrentSchemaVersion)
                 {
-                    return await QuarantineAndResetAsync<TItem>(path, fileKind, cancellationToken).ConfigureAwait(false);
+                    break;
                 }
 
                 envelope.Items ??= new List<TItem>();
@@ -168,14 +171,22 @@ public sealed class FileSystemSharedSessionStore : ISharedSessionStore
             }
             catch (JsonException)
             {
-                return await QuarantineAndResetAsync<TItem>(path, fileKind, cancellationToken).ConfigureAwait(false);
+                break;
             }
         }
 
-        return await QuarantineAndResetAsync<TItem>(path, fileKind, cancellationToken).ConfigureAwait(false);
+        // Another client may have replaced the invalid file while we waited. Only reset
+        // a snapshot read under the same per-file lock that protects normal updates.
+        if (!lockAlreadyHeld)
+        {
+            using var recoveryLock = await AcquireLockAsync(path, cancellationToken).ConfigureAwait(false);
+            return await ReadEnvelopeInternalAsync<TItem>(path, cancellationToken, lockAlreadyHeld: true).ConfigureAwait(false);
+        }
+
+        return await QuarantineAndResetAsync<TItem>(path, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<SharedStoreEnvelope<TItem>> QuarantineAndResetAsync<TItem>(string path, SharedStoreFileKind fileKind, CancellationToken cancellationToken)
+    private async Task<SharedStoreEnvelope<TItem>> QuarantineAndResetAsync<TItem>(string path, CancellationToken cancellationToken)
     {
         try
         {
