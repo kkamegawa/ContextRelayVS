@@ -7,7 +7,7 @@
 - Status: accepted
 - Owner: unknown
 - Created: 2026-10-25
-- Last updated: 2026-10-25
+- Last updated: 2026-12-28
 - Documentation approval: approved (2026-10-25, user approval at the #224 design gate)
 - Tracking: [Issue #223](https://github.com/kkamegawa/ContextRelayVS/issues/223), [Issue #226](https://github.com/kkamegawa/ContextRelayVS/issues/226)
 - Related records: [Design plan §4](../plan.md#4-ui), [ADR 0001](0001-sharepoint-embedded-retrieval.md)
