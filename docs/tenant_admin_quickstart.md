@@ -146,7 +146,7 @@ References: [Add Microsoft 365 Copilot and agent experiences](https://learn.micr
 
 With one enabled source, `/embedded` uses it. With several, ContextRelay asks you to choose a display name.
 
-Pinned Embedded extracts are stored in the local shared store and can be written to handoff documents under `.contextrelay/`. Add `.contextrelay/` to the `.gitignore` of every repository where you use ContextRelay, and do not commit it.
+Pinned Embedded extracts are stored in the local shared store and can be written to handoff documents under the configured **Output Directory** (default: `.contextrelay/`). Add the configured Output Directory to the `.gitignore` of each repository where you use ContextRelay, and do not commit handoff documents or extracts.
 
 ### 8.4 Register the container type grant
 
@@ -204,8 +204,13 @@ guid_pattern='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a
 for name in CONTAINER_TYPE_ID OWNER_APP_ID CONTEXTRELAY_APP_ID; do
   [[ "${!name}" =~ $guid_pattern ]] || { echo "$name must be a GUID." >&2; exit 1; }
 done
-base_pattern='^(https://|http://localhost[:/])[^<>[:space:]]+$'
-[[ "$GRAPH_BASE_URL" =~ $base_pattern ]] || { echo "GRAPH_BASE_URL must be an HTTPS address." >&2; exit 1; }
+https_pattern='^https://[^/@[:space:]<>]+(/[^[:space:]<>]*)?$'
+http_localhost_pattern='^http://localhost(:[0-9]+)?(/[^[:space:]<>]*)?$'
+if [[ "$GRAPH_BASE_URL" == *\\* || "$GRAPH_BASE_URL" == *$'\n'* || "$GRAPH_BASE_URL" == *$'\r'* ]] ||
+   [[ ! "$GRAPH_BASE_URL" =~ $https_pattern && ! "$GRAPH_BASE_URL" =~ $http_localhost_pattern ]]; then
+  echo "GRAPH_BASE_URL must be an HTTPS address or an HTTP localhost address with an optional numeric port." >&2
+  exit 1
+fi
 
 graph_base="${GRAPH_BASE_URL%/}"
 registration_url="${graph_base}/storage/fileStorage/containerTypeRegistrations/${CONTAINER_TYPE_ID}"
@@ -296,8 +301,12 @@ PowerShell 7:
             throw "$name must be a GUID."
         }
     }
-    if ($env:GRAPH_BASE_URL -cnotmatch '^(https://|http://localhost[:/])[^<>\s]+$') {
-        throw 'GRAPH_BASE_URL must be an HTTPS address.'
+    $httpsPattern = '^https://[^/@\s<>]+(?:/[^\s<>]*)?\z'
+    $localhostHttpPattern = '^http://localhost(?::[0-9]+)?(?:/[^\s<>]*)?\z'
+    if ($env:GRAPH_BASE_URL.Contains('\') -or
+        ($env:GRAPH_BASE_URL -cnotmatch $httpsPattern -and
+         $env:GRAPH_BASE_URL -cnotmatch $localhostHttpPattern)) {
+        throw 'GRAPH_BASE_URL must be an HTTPS address or an HTTP localhost address with an optional numeric port.'
     }
 
     $graphBase = $env:GRAPH_BASE_URL.TrimEnd('/')
