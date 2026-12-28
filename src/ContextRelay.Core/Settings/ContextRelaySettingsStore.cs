@@ -215,7 +215,7 @@ public static class ContextRelaySettingsStore
                 File.Replace(sourcePath, destinationPath, null);
                 return;
             }
-            catch (Exception ex) when (attempt < maxAttempts && ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (attempt < maxAttempts && (ex is IOException or UnauthorizedAccessException))
             {
                 Thread.Sleep(20 * attempt);
             }
