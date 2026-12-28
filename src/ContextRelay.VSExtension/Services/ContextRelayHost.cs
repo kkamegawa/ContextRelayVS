@@ -2135,15 +2135,20 @@ internal sealed class ContextRelayHost : IDisposable
             }
         }
 
-        if (outcome.IsStale || !embeddedSearchService.IsCurrent(outcome.Generation))
+        var results = outcome.Items.ToArray();
+        var wasPublished = !outcome.IsStale && embeddedSearchService.TryPublishIfCurrent(
+            outcome.Generation,
+            () =>
+            {
+                currentSearchResults = results;
+                lastSearchRoute = route;
+            });
+        if (!wasPublished)
         {
             logger.LogInformation("Discarded a SharePoint Embedded response that arrived after its results were invalidated.");
             return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.EmbeddedResultsDiscardedStatus, originalInput, cancellationToken).ConfigureAwait(false);
         }
 
-        var results = outcome.Items.ToArray();
-        currentSearchResults = results;
-        lastSearchRoute = route;
         await AppendSearchHistoryAsync(originalInput, results, cancellationToken).ConfigureAwait(false);
         logger.LogInformation($"SharePoint Embedded search completed with {results.Length} result(s){(outcome.FromCache ? " from cache" : string.Empty)}.");
         return await RefreshStateCoreAsync(
