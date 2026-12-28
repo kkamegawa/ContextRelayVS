@@ -192,13 +192,13 @@ Readers open the target file with read-share; on transient rename collisions the
 
 ## 9. Corruption handling
 
-If JSON parsing fails or `schemaVersion` is unknown and cannot be migrated:
+For `snippets.json`, `chat-history.json` and `handoff-index.json`, if JSON parsing fails or the schema version is incompatible, reread the file under its write lock. If the file is still invalid:
 
 1. Copy the bad file to `<name>.bak.<ISO8601>`.
 2. Re-initialize with an empty `items` array and the local process's envelope.
 3. Log a warning to the extension's debug output and expose a user-visible notification.
 
-`schemaVersion` is shared by every file in the store. A file whose version differs from the reader's version is handled by this procedure, so version 1 files are quarantined and re-initialized once by a version 2 writer.
+Each version 1 data file goes through this procedure once on first access by version 2. The metadata file `schema.json` has no `items` array. The next store write refreshes it without making a quarantine copy (§2.1).
 
 ## 10. Change notification
 
@@ -227,4 +227,4 @@ If JSON parsing fails or `schemaVersion` is unknown and cannot be migrated:
 ## 14. Migration from legacy stores
 
 - **VS Code** (separate implementation): On adoption, import `contextRelay.snippets` once per workspace. Merge by stable snippet ID using the shared store rules, even when another workspace has already contributed snippets. Persist any missing IDs in `workspaceState` before merging. Set the completion flag in that workspace’s `workspaceState` only after the merge succeeds.
-- **VS**: no legacy store exists in the initial release. Version 1 shared-store files are not migrated to version 2; they are reset once (§9, §12).
+- **VS**: no legacy store exists in the initial release. Version 1 pins, chat history and the handoff index reset once without migration (§9, §12).
