@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -77,7 +77,7 @@ internal static class SafeMarkdownParser
         .Build();
 
     // With HTML disabled, tags arrive as literal text; drop them so markup never shows up as content.
-    private static readonly Regex HtmlTagPattern = new(@"</?[A-Za-z][A-Za-z0-9-]*(\s[^<>]*)?/?>", RegexOptions.CultureInvariant);
+    private static readonly Regex HtmlTagPattern = new(@"</?([A-Za-z][A-Za-z0-9-]*)(?:\s[^<>]*)?/?>", RegexOptions.CultureInvariant);
 
     internal static MarkdownDocumentModel Parse(string? markdown)
     {
@@ -234,35 +234,38 @@ internal static class SafeMarkdownParser
             return string.Empty;
         }
 
-        var builder = new StringBuilder();
-        AppendInlines(container, builder, context);
-        return builder.ToString().Trim();
+        var rendered = new StringBuilder();
+        var pending = new StringBuilder();
+        AppendInlines(container, pending, rendered, context);
+        return rendered.Append(StripTags(pending.ToString())).ToString().Trim();
     }
 
-    private static void AppendInlines(ContainerInline container, StringBuilder builder, ParseContext context)
+    // Markdig can split a tag across emphasis nodes. Accumulate ordinary text across those nodes,
+    // but flush it before code or an independently rendered link label so neither is stripped twice.
+    private static void AppendInlines(ContainerInline container, StringBuilder pending, StringBuilder rendered, ParseContext context)
     {
         foreach (var inline in container)
         {
             switch (inline)
             {
                 case LiteralInline literal:
-                    // With HTML disabled, raw tags are literal text. Strip them here so code spans
-                    // later in the same paragraph retain their angle-bracket content.
-                    builder.Append(StripTags(literal.Content.ToString()));
+                    pending.Append(literal.Content.ToString());
                     break;
                 case CodeInline code:
-                    builder.Append('`').Append(code.Content).Append('`');
+                    rendered.Append(StripTags(pending.ToString()));
+                    pending.Clear();
+                    rendered.Append('`').Append(code.Content).Append('`');
                     break;
                 case LineBreakInline:
-                    builder.Append('\n');
+                    pending.Append('\n');
                     break;
                 case HtmlEntityInline entity:
-                    builder.Append(entity.Transcoded.ToString());
+                    pending.Append(entity.Transcoded.ToString());
                     break;
                 case HtmlInline:
                     break;
                 case AutolinkInline autolink:
-                    builder.Append(autolink.Url);
+                    pending.Append(autolink.Url);
                     if (!autolink.IsEmail)
                     {
                         context.AddLink(autolink.Url, autolink.Url);
@@ -270,21 +273,21 @@ internal static class SafeMarkdownParser
 
                     break;
                 case LinkInline link:
-                    var linkText = new StringBuilder();
-                    AppendInlines(link, linkText, context);
-                    var text = linkText.ToString();
+                    rendered.Append(StripTags(pending.ToString()));
+                    pending.Clear();
+                    var text = RenderInlines(link, context);
                     if (link.IsImage)
                     {
                         // Alt text only; the image is never fetched.
-                        builder.Append(text);
+                        rendered.Append(text);
                         break;
                     }
 
-                    builder.Append(text.Length > 0 ? text : link.Url ?? string.Empty);
+                    rendered.Append(text.Length > 0 ? text : link.Url ?? string.Empty);
                     context.AddLink(text.Length > 0 ? text : link.Url ?? string.Empty, link.Url);
                     break;
                 case ContainerInline nested:
-                    AppendInlines(nested, builder, context);
+                    AppendInlines(nested, pending, rendered, context);
                     break;
             }
         }
@@ -367,7 +370,8 @@ internal static class SafeMarkdownParser
         return block.Inline is not null ? string.Concat(block.Inline.Select(inline => inline.ToString())) : GetCodeText(block);
     }
 
-    private static string StripTags(string text) => HtmlTagPattern.Replace(text, string.Empty);
+    private static string StripTags(string text) => HtmlTagPattern.Replace(text, static match =>
+        string.Equals(match.Groups[1].Value, "br", StringComparison.OrdinalIgnoreCase) ? "\n" : string.Empty);
 
     private sealed class ParseContext
     {
