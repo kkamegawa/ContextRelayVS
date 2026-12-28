@@ -76,8 +76,15 @@ internal static class SafeMarkdownParser
         .DisableHtml()
         .Build();
 
-    // With HTML disabled, tags arrive as literal text; drop them so markup never shows up as content.
-    private static readonly Regex HtmlTagPattern = new(@"</?([A-Za-z][A-Za-z0-9-]*)(?:\s[^<>]*)?/?>", RegexOptions.CultureInvariant);
+    // Only known HTML element names are stripped. Other angle-bracket text, such as List<string>
+    // and comparisons, remains ordinary prose. Attributes may contain formatting but cannot cross
+    // a line break, which keeps comparisons on adjacent lines from being consumed as one tag.
+    private const string HtmlElementNames = "a|abbr|address|area|article|aside|audio|b|base|bdi|bdo|blockquote|body|br|button|canvas|caption|cite|code|col|colgroup|data|datalist|dd|del|details|dfn|dialog|div|dl|dt|em|embed|fieldset|figcaption|figure|footer|form|h1|h2|h3|h4|h5|h6|head|header|hr|html|i|iframe|img|input|ins|kbd|label|legend|li|link|main|map|mark|menu|meta|meter|nav|noscript|object|ol|optgroup|option|output|p|param|picture|pre|progress|q|rp|rt|ruby|s|samp|script|search|section|select|slot|small|source|span|strong|style|sub|summary|sup|svg|table|tbody|td|template|textarea|tfoot|th|thead|time|title|tr|track|u|ul|var|video|wbr|[a-z][a-z0-9]*-[a-z0-9-]+";
+    private const char ProtectedValueMarker = '\uE000';
+    private const char ProtectedValueEndMarker = '\uE001';
+    private static readonly Regex HtmlTagPattern = new(
+        $@"</?(?<name>{HtmlElementNames})(?:[ \t](?:[^<>\r\n""']|""[^""\r\n]*""|'[^'\r\n]*')*)?/?>",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     internal static MarkdownDocumentModel Parse(string? markdown)
     {
@@ -160,7 +167,7 @@ internal static class SafeMarkdownParser
 
                 break;
             case LeafBlock leaf:
-                AddText(context, StripTags(GetLeafText(leaf)), listDepth, quoteDepth, marker: string.Empty);
+                AddText(context, leaf.Inline is not null ? RenderInlines(leaf.Inline, context) : GetCodeText(leaf), listDepth, quoteDepth, marker: string.Empty);
                 break;
         }
     }
@@ -192,9 +199,10 @@ internal static class SafeMarkdownParser
                     continue;
                 }
 
-                if (!markerUsed && itemChild is not ListBlock)
+                if (!markerUsed)
                 {
-                    // An item that starts with a code block or similar still shows its marker.
+                    // An item that starts with a nested list or code block still shows its marker
+                    // before any child rows are appended.
                     AddText(context, string.Empty, depth, quoteDepth, marker);
                     markerUsed = true;
                 }
@@ -236,36 +244,43 @@ internal static class SafeMarkdownParser
 
         var rendered = new StringBuilder();
         var pending = new StringBuilder();
-        AppendInlines(container, pending, rendered, context);
-        return rendered.Append(StripTags(pending.ToString())).ToString().Trim();
+        var protectedValues = new List<string>();
+        AppendInlines(container, pending, rendered, protectedValues, context);
+        var result = rendered.Append(StripTags(pending.ToString())).ToString();
+        return RestoreProtectedValues(result, protectedValues).Trim();
     }
 
     // Markdig can split a tag across emphasis nodes. Accumulate ordinary text across those nodes,
     // but flush it before code or an independently rendered link label so neither is stripped twice.
-    private static void AppendInlines(ContainerInline container, StringBuilder pending, StringBuilder rendered, ParseContext context)
+    private static void AppendInlines(
+        ContainerInline container,
+        StringBuilder pending,
+        StringBuilder rendered,
+        ICollection<string> protectedValues,
+        ParseContext context)
     {
         foreach (var inline in container)
         {
             switch (inline)
             {
                 case LiteralInline literal:
-                    pending.Append(literal.Content.ToString());
+                    pending.Append(EscapeProtectedValueMarker(literal.Content.ToString()));
                     break;
                 case CodeInline code:
                     rendered.Append(StripTags(pending.ToString()));
                     pending.Clear();
-                    rendered.Append('`').Append(code.Content).Append('`');
+                    rendered.Append('`').Append(EscapeProtectedValueMarker(code.Content.ToString())).Append('`');
                     break;
                 case LineBreakInline:
                     pending.Append('\n');
                     break;
                 case HtmlEntityInline entity:
-                    pending.Append(entity.Transcoded.ToString());
+                    AppendProtectedValue(pending, protectedValues, entity.Transcoded.ToString());
                     break;
                 case HtmlInline:
                     break;
                 case AutolinkInline autolink:
-                    pending.Append(autolink.Url);
+                    AppendProtectedValue(pending, protectedValues, autolink.Url);
                     if (!autolink.IsEmail)
                     {
                         context.AddLink(autolink.Url, autolink.Url);
@@ -279,15 +294,15 @@ internal static class SafeMarkdownParser
                     if (link.IsImage)
                     {
                         // Alt text only; the image is never fetched.
-                        rendered.Append(text);
+                        rendered.Append(EscapeProtectedValueMarker(text));
                         break;
                     }
 
-                    rendered.Append(text.Length > 0 ? text : link.Url ?? string.Empty);
+                    rendered.Append(EscapeProtectedValueMarker(text.Length > 0 ? text : link.Url ?? string.Empty));
                     context.AddLink(text.Length > 0 ? text : link.Url ?? string.Empty, link.Url);
                     break;
                 case ContainerInline nested:
-                    AppendInlines(nested, pending, rendered, context);
+                    AppendInlines(nested, pending, rendered, protectedValues, context);
                     break;
             }
         }
@@ -326,7 +341,7 @@ internal static class SafeMarkdownParser
         {
             for (var column = 0; column < row.Length; column++)
             {
-                widths[column] = Math.Max(widths[column], row[column].Length);
+                widths[column] = Math.Max(widths[column], GetDisplayWidth(row[column]));
             }
         }
 
@@ -349,7 +364,7 @@ internal static class SafeMarkdownParser
         for (var column = 0; column < widths.Count; column++)
         {
             var cell = column < cells.Count ? cells[column] : string.Empty;
-            builder.Append(cell.PadRight(widths[column]));
+            builder.Append(cell).Append(' ', Math.Max(0, widths[column] - GetDisplayWidth(cell)));
             builder.Append(column + 1 < widths.Count ? " | " : " |");
         }
 
@@ -365,13 +380,87 @@ internal static class SafeMarkdownParser
         return string.Join("\n", lines).TrimEnd('\n', '\r');
     }
 
-    private static string GetLeafText(LeafBlock block)
+    private static string StripTags(string text) => HtmlTagPattern.Replace(text, static match =>
+        string.Equals(match.Groups["name"].Value, "br", StringComparison.OrdinalIgnoreCase) ? "\n" : string.Empty);
+
+    private static void AppendProtectedValue(
+        StringBuilder pending,
+        ICollection<string> protectedValues,
+        string value)
     {
-        return block.Inline is not null ? string.Concat(block.Inline.Select(inline => inline.ToString())) : GetCodeText(block);
+        // The numbered marker keeps decoded entities from being mistaken for markup. Literal
+        // private-use markers are doubled before scanning so they cannot collide with this token.
+        var token = string.Concat(ProtectedValueMarker, protectedValues.Count.ToString(CultureInfo.InvariantCulture), ProtectedValueEndMarker);
+        protectedValues.Add(value);
+        pending.Append(token);
     }
 
-    private static string StripTags(string text) => HtmlTagPattern.Replace(text, static match =>
-        string.Equals(match.Groups[1].Value, "br", StringComparison.OrdinalIgnoreCase) ? "\n" : string.Empty);
+    private static string EscapeProtectedValueMarker(string value) =>
+        value.Replace(ProtectedValueMarker.ToString(), new string(ProtectedValueMarker, 2), StringComparison.Ordinal);
+
+    private static string RestoreProtectedValues(string text, IReadOnlyList<string> protectedValues)
+    {
+        var builder = new StringBuilder(text.Length);
+        for (var index = 0; index < text.Length; index++)
+        {
+            if (text[index] != ProtectedValueMarker)
+            {
+                builder.Append(text[index]);
+                continue;
+            }
+
+            if (index + 1 < text.Length && text[index + 1] == ProtectedValueMarker)
+            {
+                builder.Append(ProtectedValueMarker);
+                index++;
+                continue;
+            }
+
+            var end = text.IndexOf(ProtectedValueEndMarker, index + 1);
+            if (end > index + 1 && int.TryParse(text.AsSpan(index + 1, end - index - 1), NumberStyles.None, CultureInfo.InvariantCulture, out var valueIndex) &&
+                valueIndex >= 0 && valueIndex < protectedValues.Count)
+            {
+                builder.Append(protectedValues[valueIndex]);
+                index = end;
+                continue;
+            }
+
+            builder.Append(text[index]);
+        }
+
+        return builder.ToString();
+    }
+
+    private static int GetDisplayWidth(string text)
+    {
+        var width = 0;
+        foreach (var rune in text.EnumerateRunes())
+        {
+            var category = Rune.GetUnicodeCategory(rune);
+            if (category is UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark or UnicodeCategory.Format)
+            {
+                continue;
+            }
+
+            width += IsWideCharacter(rune.Value) ? 2 : 1;
+        }
+
+        return width;
+    }
+
+    private static bool IsWideCharacter(int value) =>
+        value is >= 0x1100 and <= 0x115F or
+        0x2329 or 0x232A or
+        >= 0x2E80 and <= 0x303E or
+        >= 0x3040 and <= 0xA4CF or
+        >= 0xAC00 and <= 0xD7A3 or
+        >= 0xF900 and <= 0xFAFF or
+        >= 0xFE10 and <= 0xFE19 or
+        >= 0xFE30 and <= 0xFE6F or
+        >= 0xFF01 and <= 0xFF60 or
+        >= 0xFFE0 and <= 0xFFE6 or
+        >= 0x1F300 and <= 0x1FAFF or
+        >= 0x20000 and <= 0x3FFFD;
 
     private sealed class ParseContext
     {

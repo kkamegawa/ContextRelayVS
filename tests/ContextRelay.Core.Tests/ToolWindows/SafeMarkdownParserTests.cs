@@ -117,6 +117,61 @@ public sealed class SafeMarkdownParserTests
     }
 
     [Fact]
+    public void Parse_PreservesEntitiesComparisonsAndLineBreaksBesideHtml()
+    {
+        var (blocks, _) = Parse("Use List<string> and List<T>, x<y and z>w, List&lt;string&gt;, A<br>B, A&lt;br&gt;B, and if i<count\nz>w.");
+
+        Assert.Equal("Use List<string> and List<T>, x<y and z>w, List<string>, A\nB, A<br>B, and if i<count\nz>w.", Assert.Single(blocks).Text);
+    }
+
+    [Fact]
+    public void Parse_StripsSplitTagWithEncodedQuoteButPreservesEncodedCodeContent()
+    {
+        var (blocks, _) = Parse("<span title=&quot;*x*&quot;>kept text</span> and `List&lt;string&gt;`.");
+
+        Assert.Equal("kept text and `List&lt;string&gt;`.", Assert.Single(blocks).Text);
+    }
+
+    [Fact]
+    public void Parse_PutsParentMarkerBeforeNestedListWhenThereIsNoParentParagraph()
+    {
+        var (blocks, _) = Parse("- - nested child\n");
+
+        Assert.Collection(
+            blocks,
+            parent =>
+            {
+                Assert.Equal("•", parent.ListMarker);
+                Assert.Equal(0, parent.ListDepth);
+                Assert.Equal(string.Empty, parent.Text);
+            },
+            child =>
+            {
+                Assert.Equal("•", child.ListMarker);
+                Assert.Equal(1, child.ListDepth);
+                Assert.Equal("nested child", child.Text);
+            });
+    }
+
+    [Fact]
+    public void Parse_KeepsTableWordsSeparatedAndProtectsLiteralMarkers()
+    {
+        var (blocks, _) = Parse("| Label | Value |\n| --- | --- |\n| <a target=\"_blank\">A<br>B</a> | \uE0000\uE001&lt; |\n");
+
+        Assert.Contains("| A B   | \uE0000\uE001<", Assert.Single(blocks).Text);
+    }
+
+    [Fact]
+    public void Parse_AlignsFullWidthJapaneseTableCellsByDisplayWidth()
+    {
+        var (blocks, _) = Parse("| 名前 | Name |\n| --- | --- |\n| あ | x |\n| 東京 | y |\n");
+
+        Assert.Equal(
+            "| 名前 | Name |\n| ---- | ---- |\n| あ   | x    |\n| 東京 | y    |",
+            Assert.Single(blocks).Text);
+    }
+
+    [Fact]
     public void Parse_PreservesAngleBracketsInsideTableCodeAndLinkedCode()
     {
         var (blocks, links) = Parse("| Type | Link |\n| --- | --- |\n| `List<string>` | [`Task<int>`](javascript:alert(1)) |\n");
