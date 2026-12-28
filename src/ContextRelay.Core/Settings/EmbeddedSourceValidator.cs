@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 
 namespace ContextRelay.Core.Settings;
@@ -84,7 +84,7 @@ public static class EmbeddedSourceValidator
             var source = sources[index] ?? new EmbeddedSourceSettings();
             var name = (source.Name ?? string.Empty).Trim();
             var nameError = GetNameError(name);
-            if (nameError == EmbeddedSourceError.None && !names.Add(name))
+            if (nameError == EmbeddedSourceError.None && names.Contains(name))
             {
                 nameError = EmbeddedSourceError.NameDuplicate;
             }
@@ -94,7 +94,7 @@ public static class EmbeddedSourceValidator
             if (TryNormalizeContainerTypeId(containerTypeId, out var normalizedId))
             {
                 containerTypeId = normalizedId;
-                if (!containerTypeIds.Add(containerTypeId))
+                if (containerTypeIds.Contains(containerTypeId))
                 {
                     containerTypeIdError = EmbeddedSourceError.ContainerTypeIdDuplicate;
                 }
@@ -102,6 +102,13 @@ public static class EmbeddedSourceValidator
             else
             {
                 containerTypeIdError = EmbeddedSourceError.ContainerTypeIdInvalid;
+            }
+
+            // Only a valid row may reserve either key. A malformed row must not hide a later source.
+            if (nameError == EmbeddedSourceError.None && containerTypeIdError == EmbeddedSourceError.None)
+            {
+                names.Add(name);
+                containerTypeIds.Add(containerTypeId);
             }
 
             var normalized = new EmbeddedSourceSettings

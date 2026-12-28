@@ -31,7 +31,7 @@
 ## Current Decision
 
 - **Layout**: replace the two columns with one `TabControl` bound to `SelectedTabIndex`. Searching switches to Search results and sending a chat switches to Chat. Lists, preview expansion and selection live on the view model. Inactive tabs show new-item counts. Help text appears only when the window is empty or on error. No horizontal scrolling at 320px.
-- **Composer**: a multiline text box with one Enter key binding dispatched by `ConfirmQueryInputCommand`, which accepts a suggestion or sends. Shift+Enter inserts a newline. Up/Down/Tab/Esc are bound only while suggestions or the source selector are visible; otherwise their commands are null so the keys reach the text box. IME composition must not send.
+- **Composer**: A multiline text box routes Enter through `ConfirmQueryInputCommand`. Enter accepts a suggestion or confirms the highlighted Embedded source without sending. It sends only when neither list is open. Shift+Enter inserts a newline. Up/Down/Tab/Esc commands are enabled only while a list is open. IME composition must not send.
 - **Result cards**: title, source badge (Embedded shows the source name and Preview), sensitivity label, summary, and Preview / Pin / Open. The existing card context menu (Pin, Copy, Append to handoff, Open in browser) is kept. Preview shows every extract as selectable text with Copy. Open accepts only URLs that pass `ExternalUrlSafety`.
 - **Markdown**: Markdig with `DisableHtml()`, referenced only by the .NET 10 out-of-process extension so it never loads into devenv.
   - Blocks: headings 1-3, paragraphs, lists nested up to three levels, quotes (keeping their child blocks), code blocks, separators, and pipe tables rendered as aligned monospace text.
@@ -65,3 +65,4 @@ This record uses approved in-place updates rather than append-only replacement A
 | 2026-10-25 | Initial proposal | Single-column tabs and safe Markdown blocks | Narrow docking, selectable answers and Embedded previews | S1, S2 | User approval, 2026-10-25 (#224) |
 | 2026-12-06 | Code blocks and tables scroll horizontally | Code blocks and tables wrap without a nested `ScrollViewer` | The nested `ScrollViewer` stopped the list from scrolling with the wheel, and Remote UI cannot forward the event | S1 | Advance approval of all #223 work, 2026-12-06 (#226); to be confirmed in the pull request |
 | 2026-12-27 | net8 | .NET 10 | Migration in #270. Markdig remains confined to the out-of-process extension. | S1 | User approval, 2026-12-27 (#224) |
+| 2026-12-28 | Enter accepted a suggestion or sent | Selecting an Embedded source also consumes Enter | Document the existing picker behavior in #231 | S1 | Review follow-up for #224, approved in this conversation |
