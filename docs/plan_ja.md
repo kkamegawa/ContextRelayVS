@@ -59,7 +59,7 @@ Tools > Options > ContextRelay > General の `Chat` カテゴリで次を設定�
 詳細は [plan.md §4](plan.md#4-ui)、[plan.md §8](plan.md#8-options-dialogpage)、[ADR 0003](adr/0003-single-column-tool-window-and-markdown_ja.md)、[ADR 0004](adr/0004-shared-settings-updates-and-embedded-options_ja.md) を参照してください。
 
 - ツールウィンドウは単一列の「チャット / 検索結果 / ピン留め」タブ構成です。検索すると検索結果タブに、チャットを送信するとチャットタブに切り替わります。320px でも横スクロールを出しません。
-- 入力欄は複数行で、Enter で送信、Shift+Enter で改行します。上下キーなどは候補や検索元の選択を表示している間だけ使います。
+- 入力欄では、Enter で候補または検索元を確定します。どちらも表示されていないときだけ送信します。Shift+Enter で改行し、IME 変換中は送信しません。上下キーなどは候補や検索元の選択を表示している間だけ使います。
 - 回答は HTML を無効にした Markdig で解析し、見出し、リスト、引用、コードブロック、表などの選択可能なブロックで表示します。リンクは検証済みの https だけを回答の下にボタンで並べます。
 - Tools > Options > ContextRelay に、WPF の SharePoint Embedded ページを追加します。General ページは英日にローカライズし、分類を整理します。
 - `settings.json` に書き込む側はすべて、名前付きミューテックスの下で「読み込み→変更→保存」を行い、他のページやホストの変更を上書きしません。
