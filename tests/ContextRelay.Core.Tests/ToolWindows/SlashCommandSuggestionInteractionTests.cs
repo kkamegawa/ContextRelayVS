@@ -186,6 +186,150 @@ public sealed class SlashCommandSuggestionInteractionTests
     }
 
     [Fact]
+    public async Task StreamingPreview_FlushesTheLatestTextAfterUpdatesPause()
+    {
+        var assembly = LoadBuiltExtensionAssembly();
+        var hostType = assembly.GetType("ContextRelay.VSExtension.Services.ContextRelayHost", throwOnError: true)!;
+        var viewModelType = assembly.GetType("ContextRelay.VSExtension.ToolWindows.ContextRelayWindowViewModel", throwOnError: true)!;
+        var stateType = assembly.GetType("ContextRelay.VSExtension.Services.ContextRelayHostState", throwOnError: true)!;
+        var host = RuntimeHelpers.GetUninitializedObject(hostType);
+        using var viewModel = (IDisposable)Activator.CreateInstance(
+            viewModelType, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new[] { host }, null)!;
+        var state = Activator.CreateInstance(stateType, nonPublic: true)!;
+        var applyStreamingState = viewModelType.GetMethod("ApplyStreamingState", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var clock = (System.Diagnostics.Stopwatch)viewModelType.GetField("streamingParseClock", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(viewModel)!;
+        var previewUpdated = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ((INotifyPropertyChanged)viewModel).PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == "HasEarlierStreamingBlocks")
+            {
+                previewUpdated.TrySetResult(true);
+            }
+        };
+
+        SetState(stateType, state, "StreamingResponseText", "First preview.");
+        applyStreamingState.Invoke(viewModel, new[] { state });
+        clock.Restart();
+        SetState(stateType, state, "StreamingResponseText", "First preview.\n\n" + new string('a', 1_000) + " Latest preview after a pause.");
+        applyStreamingState.Invoke(viewModel, new[] { state });
+
+        await previewUpdated.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.Contains("Latest preview after a pause.", GetStreamingBlockText(viewModelType, viewModel));
+    }
+
+    [Fact]
+    public void StreamingPreview_TrimsALongSingleBlockToItsNewestText()
+    {
+        var assembly = LoadBuiltExtensionAssembly();
+        var hostType = assembly.GetType("ContextRelay.VSExtension.Services.ContextRelayHost", throwOnError: true)!;
+        var viewModelType = assembly.GetType("ContextRelay.VSExtension.ToolWindows.ContextRelayWindowViewModel", throwOnError: true)!;
+        var stateType = assembly.GetType("ContextRelay.VSExtension.Services.ContextRelayHostState", throwOnError: true)!;
+        var host = RuntimeHelpers.GetUninitializedObject(hostType);
+        using var viewModel = (IDisposable)Activator.CreateInstance(
+            viewModelType, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new[] { host }, null)!;
+        var state = Activator.CreateInstance(stateType, nonPublic: true)!;
+        var applyStreamingState = viewModelType.GetMethod("ApplyStreamingState", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        SetState(stateType, state, "StreamingResponseText", new string('a', 2_000) + " latest-tail-marker");
+
+        applyStreamingState.Invoke(viewModel, new[] { state });
+
+        var preview = GetStreamingBlockText(viewModelType, viewModel);
+        Assert.True(preview.Length <= 480);
+        Assert.Contains("latest-tail-marker", preview);
+        Assert.True((bool)viewModelType.GetProperty("HasEarlierStreamingBlocks")!.GetValue(viewModel)!);
+    }
+
+    [Fact]
+    public void StreamingPreview_LimitsVisibleLinesInALongSingleBlock()
+    {
+        var assembly = LoadBuiltExtensionAssembly();
+        var hostType = assembly.GetType("ContextRelay.VSExtension.Services.ContextRelayHost", throwOnError: true)!;
+        var viewModelType = assembly.GetType("ContextRelay.VSExtension.ToolWindows.ContextRelayWindowViewModel", throwOnError: true)!;
+        var stateType = assembly.GetType("ContextRelay.VSExtension.Services.ContextRelayHostState", throwOnError: true)!;
+        var host = RuntimeHelpers.GetUninitializedObject(hostType);
+        using var viewModel = (IDisposable)Activator.CreateInstance(
+            viewModelType, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new[] { host }, null)!;
+        var state = Activator.CreateInstance(stateType, nonPublic: true)!;
+        var applyStreamingState = viewModelType.GetMethod("ApplyStreamingState", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var response = string.Join("\n", Enumerable.Range(0, 40).Select(index => $"line {index:D2}: {new string('x', 20)}"));
+        SetState(stateType, state, "StreamingResponseText", response);
+
+        applyStreamingState.Invoke(viewModel, new[] { state });
+
+        var preview = GetStreamingBlockText(viewModelType, viewModel);
+        Assert.InRange(preview.Count(character => character == '\n') + 1, 1, 12);
+        Assert.Contains("line 39", preview);
+    }
+
+    [Fact]
+    public void InitialPinsAreNotUnreadButLaterAddedPinsAreCounted()
+    {
+        var assembly = LoadBuiltExtensionAssembly();
+        var hostType = assembly.GetType("ContextRelay.VSExtension.Services.ContextRelayHost", throwOnError: true)!;
+        var viewModelType = assembly.GetType("ContextRelay.VSExtension.ToolWindows.ContextRelayWindowViewModel", throwOnError: true)!;
+        var stateType = assembly.GetType("ContextRelay.VSExtension.Services.ContextRelayHostState", throwOnError: true)!;
+        var host = RuntimeHelpers.GetUninitializedObject(hostType);
+        using var viewModel = (IDisposable)Activator.CreateInstance(
+            viewModelType, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new[] { host }, null)!;
+        var state = Activator.CreateInstance(stateType, nonPublic: true)!;
+        var applyState = viewModelType.GetMethod("ApplyState", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var header = viewModelType.GetProperty("PinsTabHeaderText")!;
+        SetState(stateType, state, "Snippets", new[]
+        {
+            new SharedSnippetItem { Id = "pin-1", Name = "First", Snippet = "one", Source = "mail" },
+            new SharedSnippetItem { Id = "pin-2", Name = "Second", Snippet = "two", Source = "mail" }
+        });
+
+        applyState.Invoke(viewModel, new[] { state });
+
+        Assert.DoesNotContain("(2)", (string)header.GetValue(viewModel)!);
+        SetState(stateType, state, "Snippets", new[]
+        {
+            new SharedSnippetItem { Id = "pin-1", Name = "First", Snippet = "one", Source = "mail" },
+            new SharedSnippetItem { Id = "pin-2", Name = "Second", Snippet = "two", Source = "mail" },
+            new SharedSnippetItem { Id = "pin-3", Name = "Third", Snippet = "three", Source = "mail" }
+        });
+
+        applyState.Invoke(viewModel, new[] { state });
+
+        Assert.Contains("(1)", (string)header.GetValue(viewModel)!);
+    }
+
+    [Fact]
+    public void RemovingResultsFromTheCurrentSetDoesNotRecountRemainingReadResults()
+    {
+        var assembly = LoadBuiltExtensionAssembly();
+        var hostType = assembly.GetType("ContextRelay.VSExtension.Services.ContextRelayHost", throwOnError: true)!;
+        var viewModelType = assembly.GetType("ContextRelay.VSExtension.ToolWindows.ContextRelayWindowViewModel", throwOnError: true)!;
+        var stateType = assembly.GetType("ContextRelay.VSExtension.Services.ContextRelayHostState", throwOnError: true)!;
+        var host = RuntimeHelpers.GetUninitializedObject(hostType);
+        hostType.GetField("draftQuerySync", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(host, new object());
+        using var viewModel = (IDisposable)Activator.CreateInstance(
+            viewModelType, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new[] { host }, null)!;
+        var state = Activator.CreateInstance(stateType, nonPublic: true)!;
+        var applyState = viewModelType.GetMethod("ApplyState", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var first = new ContextItem { Title = "First", Snippet = "one", Source = ContextSource.Mail, Timestamp = "now", Url = "https://example.test/1" };
+        var second = new ContextItem { Title = "Second", Snippet = "two", Source = ContextSource.Mail, Timestamp = "now", Url = "https://example.test/2" };
+        var third = new ContextItem { Title = "Third", Snippet = "three", Source = ContextSource.Mail, Timestamp = "now", Url = "https://example.test/3" };
+        applyState.Invoke(viewModel, new[] { state });
+        SetState(stateType, state, "QueryText", "/mail first");
+        SetState(stateType, state, "SearchResults", new[] { first, second, third });
+        applyState.Invoke(viewModel, new[] { state });
+
+        var selectedTab = viewModelType.GetProperty("SelectedTabIndex")!;
+        selectedTab.SetValue(viewModel, 1);
+        Assert.DoesNotContain("(3)", (string)viewModelType.GetProperty("ResultsTabHeaderText")!.GetValue(viewModel)!);
+        selectedTab.SetValue(viewModel, 0);
+        SetState(stateType, state, "SearchResults", new[] { first, second });
+        SetState(stateType, state, "SearchSummary", "Embedded results were removed.");
+
+        applyState.Invoke(viewModel, new[] { state });
+
+        Assert.DoesNotContain("(2)", (string)viewModelType.GetProperty("ResultsTabHeaderText")!.GetValue(viewModel)!);
+    }
+
+    [Fact]
     public void SlashCommandSuggestion_IsSelected_RaisesPropertyChangedOnlyWhenValueChanges()
     {
         var assembly = LoadBuiltExtensionAssembly();
@@ -285,9 +429,10 @@ public sealed class SlashCommandSuggestionInteractionTests
         Assert.DoesNotContain("{Binding IsNotStreaming", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("Command=\"{Binding StopGenerationCommand}\"", xaml, StringComparison.Ordinal);
 
-        // The streaming preview is outside the chat list, so its text needs an explicit themed brush.
-        Assert.Contains("Text=\"{Binding StreamingResponseText}\" Style=\"{StaticResource BodyTextStyle}\"", xaml, StringComparison.Ordinal);
-        Assert.DoesNotContain("Text=\"{Binding StreamingResponseText}\" Style=\"{StaticResource CardBodyTextStyle}\"", xaml, StringComparison.Ordinal);
+        // The streaming preview is outside the chat list, so its blocks inherit an explicit themed brush.
+        Assert.Contains("<StackPanel TextElement.Foreground=\"{DynamicResource {x:Static colors:EnvironmentColors.ToolWindowTextBrushKey}}\">", xaml, StringComparison.Ordinal);
+        Assert.Contains("ItemsSource=\"{Binding StreamingBlocks}\" ItemTemplate=\"{StaticResource MarkdownBlockTemplate}\"", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("{Binding StreamingResponseText}", xaml, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -499,6 +644,53 @@ public sealed class SlashCommandSuggestionInteractionTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => execution);
     }
 
+    // /embedded never streams, so without its own signal the button would keep reading Send and a
+    // click would be ignored as a second submission, leaving no way to stop the request.
+    [Fact]
+    public async Task PrimaryAction_WhileAnEmbeddedRequestRuns_ReadsStopAndCancelsIt()
+    {
+        var assembly = LoadBuiltExtensionAssembly();
+        var hostType = assembly.GetType("ContextRelay.VSExtension.Services.ContextRelayHost", throwOnError: true)!;
+        var loggerType = assembly.GetType("ContextRelay.VSExtension.Services.ContextRelayOutputLogger", throwOnError: true)!;
+        var viewModelType = assembly.GetType("ContextRelay.VSExtension.ToolWindows.ContextRelayWindowViewModel", throwOnError: true)!;
+        var host = RuntimeHelpers.GetUninitializedObject(hostType);
+        using var submitGate = new SemaphoreSlim(0, 1);
+        hostType.GetField("logger", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(host, RuntimeHelpers.GetUninitializedObject(loggerType));
+        hostType.GetField("gate", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(host, submitGate);
+        hostType.GetField("draftQuerySync", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(host, new object());
+        hostType.GetField("chatRequestStateMachine", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(host, new ChatRequestStateMachine());
+        hostType.GetField("activeChatRequestSync", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(host, new object());
+        using var embeddedRequest = new CancellationTokenSource();
+        hostType.GetField("activeEmbeddedRequestCancellation", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(host, embeddedRequest);
+
+        var viewModel = Activator.CreateInstance(viewModelType, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new[] { host }, null)!;
+        viewModelType.GetField("queryText", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(viewModel, "/embedded renewal");
+        var primaryText = viewModelType.GetProperty("PrimaryActionButtonText")!;
+        var sendText = (string)primaryText.GetValue(viewModel)!;
+        var command = viewModelType.GetProperty("SearchCommand")!.GetValue(viewModel)!;
+        var execute = command.GetType().GetMethods()
+            .Single(method => method.Name == "ExecuteAsync" && method.GetParameters().Length == 3);
+
+        using var cancellation = new CancellationTokenSource();
+        var submission = (Task)execute.Invoke(command, new object?[] { null, null, cancellation.Token })!;
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while ((string)primaryText.GetValue(viewModel)! == sendText && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+
+        Assert.Equal((string)viewModelType.GetProperty("StopGenerationButtonText")!.GetValue(viewModel)!, primaryText.GetValue(viewModel));
+        Assert.True((bool)viewModelType.GetProperty("IsPrimaryActionEnabled")!.GetValue(viewModel)!);
+
+        await (Task)execute.Invoke(command, new object?[] { null, null, TestContext.Current.CancellationToken })!;
+        Assert.True(embeddedRequest.IsCancellationRequested);
+
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => submission);
+        Assert.Equal(sendText, primaryText.GetValue(viewModel));
+    }
+
     [Fact]
     public async Task PrimaryAction_WhileStreaming_RequestsCancellationInsteadOfSubmitting()
     {
@@ -611,7 +803,7 @@ public sealed class SlashCommandSuggestionInteractionTests
         Assert.Contains("TextTrimming=\"CharacterEllipsis\"", xaml, StringComparison.Ordinal);
         Assert.Contains("<ColumnDefinition Width=\"Auto\" />", xaml, StringComparison.Ordinal);
         Assert.Contains("Command=\"{Binding SearchCommand}\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("Text=\"{Binding StreamingResponseText}\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("ItemsSource=\"{Binding StreamingBlocks}\"", xaml, StringComparison.Ordinal);
         Assert.Contains("MaxHeight=\"180\"", xaml, StringComparison.Ordinal);
         Assert.Contains("VerticalScrollBarVisibility=\"Auto\"", xaml, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"{Binding RemoveAutomationName}\"", xaml, StringComparison.Ordinal);
@@ -989,5 +1181,11 @@ public sealed class SlashCommandSuggestionInteractionTests
     private static void SetState(Type stateType, object state, string propertyName, object value)
     {
         stateType.GetProperty(propertyName)!.SetValue(state, value);
+    }
+
+    private static string GetStreamingBlockText(Type viewModelType, object viewModel)
+    {
+        var blocks = (System.Collections.IEnumerable)viewModelType.GetProperty("StreamingBlocks")!.GetValue(viewModel)!;
+        return string.Join("\n", blocks.Cast<object>().Select(block => (string)block.GetType().GetProperty("Text")!.GetValue(block)!));
     }
 }

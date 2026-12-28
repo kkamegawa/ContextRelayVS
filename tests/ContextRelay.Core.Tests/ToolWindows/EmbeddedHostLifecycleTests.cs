@@ -261,6 +261,38 @@ public sealed class EmbeddedHostLifecycleTests
         Assert.DoesNotContain("SharePointEmbedded", snapshot, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task SelectingSecondSourceFromComposer_EnablesRetrievalWithoutSubmittingOnSelection()
+    {
+        using var fixture = new HostFixture();
+        const string SecondId = "22222222-3333-4444-5555-666666666666";
+        fixture.Settings.EmbeddedSources.Add(new EmbeddedSourceSettings
+        {
+            Name = "Finance", ContainerTypeId = SecondId, Enabled = true
+        });
+        var state = fixture.GetField("state")!;
+        var stateType = state.GetType();
+        stateType.GetProperty("IsEmbeddedActive")!.SetValue(state, true);
+        stateType.GetProperty("EmbeddedSources")!.SetValue(state, fixture.Settings.EmbeddedSources.ToArray());
+        using var composer = fixture.CreateComposer();
+        var type = composer.GetType();
+        type.GetMethod("ApplyState", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(composer, new[] { state });
+        type.GetProperty("QueryText")!.SetValue(composer, "/embedded renewal");
+        Assert.True((bool)type.GetProperty("IsEmbeddedSourceSelectorOpen")!.GetValue(composer)!);
+
+        var rows = (object[])type.GetProperty("EmbeddedSourceOptions")!.GetValue(composer)!;
+        var command = rows[1].GetType().GetProperty("SelectCommand")!.GetValue(rows[1])!;
+        var execute = Array.Find(command.GetType().GetMethods(),
+            method => method.Name == "ExecuteAsync" && method.GetParameters().Length == 3)!;
+        await (Task)execute.Invoke(command, new object?[] { null, null, TestContext.Current.CancellationToken })!;
+        Assert.Equal(SecondId, fixture.GetField("selectedEmbeddedContainerTypeId"));
+        Assert.False(fixture.Auth.Started.Task.IsCompleted);
+
+        fixture.Auth.Release.TrySetResult(true);
+        Assert.Single(Results(await fixture.SubmitAsync("/embedded renewal")));
+        Assert.Equal(1, fixture.Handler.CallCount);
+    }
+
     private static string Status(object state) => Assert.IsType<string>(state.GetType().GetProperty("StatusMessage")!.GetValue(state));
 
     private static IReadOnlyList<ContextItem> Results(object state) =>
@@ -328,6 +360,10 @@ public sealed class EmbeddedHostLifecycleTests
         public string SnapshotPath => Path.Combine(root, "workspace", ".vs", "ContextRelay", "cache.json");
 
         public void EnableWorkspace() => Package.SolutionRoot = Path.Combine(root, "workspace");
+
+        public IDisposable CreateComposer() => (IDisposable)Activator.CreateInstance(
+            hostType.Assembly.GetType("ContextRelay.VSExtension.ToolWindows.ContextRelayWindowViewModel", true)!,
+            new[] { host })!;
 
         public Task<object> SubmitAsync(string input) =>
             InvokeAsync("SubmitQueryAsync", input, null!, TestContext.Current.CancellationToken);

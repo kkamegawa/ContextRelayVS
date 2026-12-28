@@ -196,6 +196,7 @@ internal sealed class ContextRelayHost : IDisposable
                 QueryText = GetDraftQueryText(),
                 HelpText = ContextRelayLocalizedStrings.GenericHelpText,
                 StatusMessage = ContextRelayLocalizedStrings.GetToolWindowInitializationFailedStatus(exception.Message),
+                IsStatusError = true,
                 SignedInUser = state.SignedInUser,
                 LastHandoffPath = state.LastHandoffPath,
                 SearchResults = state.SearchResults,
@@ -232,7 +233,7 @@ internal sealed class ContextRelayHost : IDisposable
 
             // Preserve the deferred first account lookup; refresh an already initialized auth session.
             shouldResolveSignedInUser |= authProvider.IsValueCreated;
-            await RefreshStateCoreAsync(statusMessage, GetDraftQueryText(), CancellationToken.None).ConfigureAwait(false);
+            await RefreshStateCoreAsync(statusMessage, GetDraftQueryText(), CancellationToken.None, state.IsStatusError).ConfigureAwait(false);
         }
         finally
         {
@@ -373,7 +374,7 @@ internal sealed class ContextRelayHost : IDisposable
                 }
 
                 shouldResolveSignedInUser = true;
-                await RefreshStateAsync(state.StatusMessage).ConfigureAwait(false);
+                await RefreshStateAsync(state.StatusMessage, state.IsStatusError).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -439,7 +440,7 @@ internal sealed class ContextRelayHost : IDisposable
                 route.Target != RouteTarget.Chat &&
                 route.Target != RouteTarget.WorkIq)
             {
-                return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.RequestedSourceDisabledStatus, trimmed, cancellationToken).ConfigureAwait(false);
+                return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.RequestedSourceDisabledStatus, trimmed, cancellationToken, isError: true).ConfigureAwait(false);
             }
 
             var authSettings = settings.ToAuthSettings();
@@ -467,7 +468,7 @@ internal sealed class ContextRelayHost : IDisposable
             {
                 if (!settings.EnableChatPreview)
                 {
-                    return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.AskDisabledStatus, trimmed, cancellationToken).ConfigureAwait(false);
+                    return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.AskDisabledStatus, trimmed, cancellationToken, isError: true).ConfigureAwait(false);
                 }
 
                 var (_, askContextPayload) = await BuildSendContextAsync(
@@ -477,7 +478,7 @@ internal sealed class ContextRelayHost : IDisposable
                     cancellationToken).ConfigureAwait(false);
                 if (!askContextPayload.HasGroundingContext)
                 {
-                    return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.AskRequiresContextStatus, trimmed, cancellationToken).ConfigureAwait(false);
+                    return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.AskRequiresContextStatus, trimmed, cancellationToken, isError: true).ConfigureAwait(false);
                 }
             }
 
@@ -490,7 +491,7 @@ internal sealed class ContextRelayHost : IDisposable
             catch (ContextRelayAuthenticationException ex)
             {
                 logger.LogError("Authentication failed.", ex);
-                return await RefreshStateCoreAsync(ex.Message, trimmed, cancellationToken).ConfigureAwait(false);
+                return await RefreshStateCoreAsync(ex.Message, trimmed, cancellationToken, isError: true).ConfigureAwait(false);
             }
 
             ObserveEmbeddedAccount(token.Account);
@@ -499,7 +500,7 @@ internal sealed class ContextRelayHost : IDisposable
             {
                 if (!settings.EnableChatPreview)
                 {
-                    return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.ChatPreviewDisabledStatus, trimmed, cancellationToken).ConfigureAwait(false);
+                    return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.ChatPreviewDisabledStatus, trimmed, cancellationToken, isError: true).ConfigureAwait(false);
                 }
 
                 return await HandleChatCommandAsync(
@@ -525,7 +526,7 @@ internal sealed class ContextRelayHost : IDisposable
                     cancellationToken).ConfigureAwait(false);
                 if (!contextPayload.HasGroundingContext)
                 {
-                    return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.AskRequiresContextStatus, trimmed, cancellationToken).ConfigureAwait(false);
+                    return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.AskRequiresContextStatus, trimmed, cancellationToken, isError: true).ConfigureAwait(false);
                 }
 
                 var requestMessage = AppendGroundingInstruction(filePrompt.Prompt, contextPayload);
@@ -605,7 +606,7 @@ internal sealed class ContextRelayHost : IDisposable
             var statusMessage = submittedRoute is RouteTarget.Chat or RouteTarget.Ask
                 ? ContextRelayLocalizedStrings.GetChatResponseFailedStatus(ex.Message)
                 : ex.Message;
-            return await RefreshStateCoreAsync(statusMessage, input?.Trim() ?? string.Empty, cancellationToken).ConfigureAwait(false);
+            return await RefreshStateCoreAsync(statusMessage, input?.Trim() ?? string.Empty, cancellationToken, isError: true).ConfigureAwait(false);
         }
         finally
         {
@@ -786,7 +787,7 @@ internal sealed class ContextRelayHost : IDisposable
             var settings = await packageServices.GetSettingsSnapshotAsync(cancellationToken).ConfigureAwait(false);
             if (settings.ChatMaxAttachedFiles == 0)
             {
-                await PublishAttachmentStateAsync(ContextRelayLocalizedStrings.GetFilePickerMentionLimitReachedStatus(0)).ConfigureAwait(false);
+                await PublishAttachmentStateAsync(ContextRelayLocalizedStrings.GetFilePickerMentionLimitReachedStatus(0), isError: true).ConfigureAwait(false);
                 return state;
             }
 
@@ -831,7 +832,7 @@ internal sealed class ContextRelayHost : IDisposable
             var status = skippedCount > 0
                 ? ContextRelayLocalizedStrings.GetFilePickerFilesAddedPartialStatus(addedCount, skippedCount)
                 : ContextRelayLocalizedStrings.GetFilePickerFilesAddedStatus(addedCount);
-            await PublishAttachmentStateAsync(status).ConfigureAwait(false);
+            await PublishAttachmentStateAsync(status, isError: skippedCount > 0).ConfigureAwait(false);
             return state;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -841,7 +842,7 @@ internal sealed class ContextRelayHost : IDisposable
         catch (Exception ex)
         {
             logger.LogError("Adding local files to the query failed.", ex);
-            await PublishAttachmentStateAsync(ContextRelayLocalizedStrings.FilePickerAddFilesFailedStatus).ConfigureAwait(false);
+            await PublishAttachmentStateAsync(ContextRelayLocalizedStrings.FilePickerAddFilesFailedStatus, isError: true).ConfigureAwait(false);
             return state;
         }
     }
@@ -888,12 +889,18 @@ internal sealed class ContextRelayHost : IDisposable
         await CopyTextToClipboardAsync(text, ContextRelayLocalizedStrings.AssistantResponseCopiedStatus, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>Copies the text of an expanded preview (all extracts of a result or pin).</summary>
+    public async Task CopyPreviewTextAsync(string text, CancellationToken cancellationToken = default)
+    {
+        await CopyTextToClipboardAsync(text, ContextRelayLocalizedStrings.ResultCopiedStatus, cancellationToken).ConfigureAwait(false);
+    }
+
     public async Task AppendAssistantTextToEditorAsync(string text, CancellationToken cancellationToken = default)
     {
         var applied = await packageServices.AppendToActiveDocumentAsync(text, cancellationToken).ConfigureAwait(false);
         await RefreshStateAsync(applied
             ? ContextRelayLocalizedStrings.AssistantResponseAppendedStatus
-            : ContextRelayLocalizedStrings.NoActiveEditorStatus).ConfigureAwait(false);
+            : ContextRelayLocalizedStrings.NoActiveEditorStatus, isError: !applied).ConfigureAwait(false);
     }
 
     public async Task ReplaceEditorWithAssistantTextAsync(string text, CancellationToken cancellationToken = default)
@@ -901,7 +908,7 @@ internal sealed class ContextRelayHost : IDisposable
         var applied = await packageServices.ReplaceActiveDocumentAsync(text, cancellationToken).ConfigureAwait(false);
         await RefreshStateAsync(applied
             ? ContextRelayLocalizedStrings.AssistantResponseReplacedStatus
-            : ContextRelayLocalizedStrings.NoActiveEditorStatus).ConfigureAwait(false);
+            : ContextRelayLocalizedStrings.NoActiveEditorStatus, isError: !applied).ConfigureAwait(false);
     }
 
     public async Task ContinueAssistantResponseAsync(string itemId, string existingText, CancellationToken cancellationToken = default)
@@ -911,7 +918,7 @@ internal sealed class ContextRelayHost : IDisposable
         {
             if (string.IsNullOrWhiteSpace(copilotConversationId))
             {
-                await RefreshStateCoreAsync(ContextRelayLocalizedStrings.AssistantContinuationUnavailableStatus, GetDraftQueryText(), cancellationToken).ConfigureAwait(false);
+                await RefreshStateCoreAsync(ContextRelayLocalizedStrings.AssistantContinuationUnavailableStatus, GetDraftQueryText(), cancellationToken, isError: true).ConfigureAwait(false);
                 return;
             }
 
@@ -930,7 +937,7 @@ internal sealed class ContextRelayHost : IDisposable
                 !currentItem.IsCopilotAssistant ||
                 !string.Equals(copilotConversationAssistantItemId, currentItem.Id, StringComparison.Ordinal))
             {
-                await RefreshStateCoreAsync(ContextRelayLocalizedStrings.AssistantContinuationUnavailableStatus, GetDraftQueryText(), cancellationToken).ConfigureAwait(false);
+                await RefreshStateCoreAsync(ContextRelayLocalizedStrings.AssistantContinuationUnavailableStatus, GetDraftQueryText(), cancellationToken, isError: true).ConfigureAwait(false);
                 return;
             }
 
@@ -990,7 +997,7 @@ internal sealed class ContextRelayHost : IDisposable
         catch (ContextRelayAuthenticationException ex)
         {
             logger.LogError("Authentication failed while fetching Copilot continuation.", ex);
-            await RefreshStateCoreAsync(ex.Message, GetDraftQueryText(), cancellationToken).ConfigureAwait(false);
+            await RefreshStateCoreAsync(ex.Message, GetDraftQueryText(), cancellationToken, isError: true).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -998,7 +1005,8 @@ internal sealed class ContextRelayHost : IDisposable
             await RefreshStateCoreAsync(
                 ContextRelayLocalizedStrings.GetChatResponseFailedStatus(ex.Message),
                 GetDraftQueryText(),
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken,
+                isError: true).ConfigureAwait(false);
         }
         finally
         {
@@ -1234,11 +1242,11 @@ internal sealed class ContextRelayHost : IDisposable
         return state;
     }
 
-    private Task PublishAttachmentStateAsync(string statusMessage)
+    private Task PublishAttachmentStateAsync(string statusMessage, bool isError = false)
     {
         if (!chatRequestStateMachine.IsRunning)
         {
-            return RefreshStateAsync(statusMessage);
+            return RefreshStateAsync(statusMessage, isError);
         }
 
         ResolvedAttachment[] snapshot;
@@ -1248,6 +1256,7 @@ internal sealed class ContextRelayHost : IDisposable
         }
 
         state.StatusMessage = statusMessage;
+        state.IsStatusError = isError;
         state.PendingAttachments = snapshot;
         StateChanged?.Invoke(this, new ContextRelayStateChangedEventArgs(state));
         return Task.CompletedTask;
@@ -1786,7 +1795,7 @@ internal sealed class ContextRelayHost : IDisposable
     {
         if (localFiles.Count > 0 && !settings.AllowLocalFileContextForWorkIq)
         {
-            return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.WorkIqLocalFileContextDisabledStatus, originalInput, cancellationToken).ConfigureAwait(false);
+            return await RefreshStateCoreAsync(ContextRelayLocalizedStrings.WorkIqLocalFileContextDisabledStatus, originalInput, cancellationToken, isError: true).ConfigureAwait(false);
         }
 
         ContextRelayAccessToken token;
@@ -1797,7 +1806,7 @@ internal sealed class ContextRelayHost : IDisposable
         catch (ContextRelayAuthenticationException ex)
         {
             logger.LogError("Work IQ authentication failed.", ex);
-            return await RefreshStateCoreAsync(ex.Message, originalInput, cancellationToken).ConfigureAwait(false);
+            return await RefreshStateCoreAsync(ex.Message, originalInput, cancellationToken, isError: true).ConfigureAwait(false);
         }
 
         var workIqQuery = localFiles.Count == 0
@@ -1875,7 +1884,7 @@ internal sealed class ContextRelayHost : IDisposable
 
     private async Task<FilePromptContext?> RefreshFilePromptErrorAsync(string message, string originalInput, CancellationToken cancellationToken)
     {
-        await RefreshStateCoreAsync(message, originalInput, cancellationToken).ConfigureAwait(false);
+        await RefreshStateCoreAsync(message, originalInput, cancellationToken, isError: true).ConfigureAwait(false);
         return null;
     }
 
@@ -1927,12 +1936,12 @@ internal sealed class ContextRelayHost : IDisposable
         await packageServices.OpenDocumentAsync(filePath, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task RefreshStateAsync(string statusMessage)
+    private async Task RefreshStateAsync(string statusMessage, bool isError = false)
     {
         await gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            await RefreshStateCoreAsync(statusMessage, GetDraftQueryText(), CancellationToken.None).ConfigureAwait(false);
+            await RefreshStateCoreAsync(statusMessage, GetDraftQueryText(), CancellationToken.None, isError).ConfigureAwait(false);
         }
         finally
         {
@@ -1940,7 +1949,7 @@ internal sealed class ContextRelayHost : IDisposable
         }
     }
 
-    private async Task<ContextRelayHostState> RefreshStateCoreAsync(string statusMessage, string queryText, CancellationToken cancellationToken)
+    private async Task<ContextRelayHostState> RefreshStateCoreAsync(string statusMessage, string queryText, CancellationToken cancellationToken, bool isError = false)
     {
         UpdateDraftQueryText(queryText);
         var chatHistory = await sharedStore.GetChatHistoryAsync(cancellationToken).ConfigureAwait(false);
@@ -1986,6 +1995,7 @@ internal sealed class ContextRelayHost : IDisposable
             QueryText = effectiveQueryText,
             HelpText = ContextRelayLocalizedStrings.GetHelpTextForQuery(effectiveQueryText),
             StatusMessage = statusMessage,
+            IsStatusError = isError,
             SignedInUser = signedInUser,
             LastHandoffPath = ResolveHandoffPath(workspaceRoot, handoffIndex),
             SearchResults = currentSearchResults,
@@ -2027,7 +2037,7 @@ internal sealed class ContextRelayHost : IDisposable
                 selectedEmbeddedContainerTypeId = null;
             }
 
-            return await RefreshStateCoreAsync(state.StatusMessage, GetDraftQueryText(), cancellationToken).ConfigureAwait(false);
+            return await RefreshStateCoreAsync(state.StatusMessage, GetDraftQueryText(), cancellationToken, state.IsStatusError).ConfigureAwait(false);
         }
         finally
         {
@@ -2063,7 +2073,7 @@ internal sealed class ContextRelayHost : IDisposable
         logger.LogDiagnostic($"SubmitQuery target={route.Target} embeddedValidation={validation.Error} activation={validation.ActivationStatus} queryLength={validation.Query.Length}");
         if (!validation.IsValid)
         {
-            return await RefreshStateCoreAsync(GetEmbeddedValidationStatus(validation), originalInput, cancellationToken).ConfigureAwait(false);
+            return await RefreshStateCoreAsync(GetEmbeddedValidationStatus(validation), originalInput, cancellationToken, isError: true).ConfigureAwait(false);
         }
 
         var source = validation.Source!;
@@ -2095,7 +2105,7 @@ internal sealed class ContextRelayHost : IDisposable
                 var status = ex.ErrorCode == ContextRelayAuthenticationErrorCode.EmbeddedConsentRequired
                     ? ContextRelayLocalizedStrings.GetEmbeddedConsentRequiredStatus(ex.InnerException?.Message ?? ex.Message)
                     : ex.Message;
-                return await RefreshStateCoreAsync(status, originalInput, cancellationToken).ConfigureAwait(false);
+                return await RefreshStateCoreAsync(status, originalInput, cancellationToken, isError: true).ConfigureAwait(false);
             }
 
             // A provider can finish concurrently with Stop, or return a cached token without observing it.
@@ -2135,7 +2145,7 @@ internal sealed class ContextRelayHost : IDisposable
         catch (EmbeddedRetrievalException ex)
         {
             logger.LogError($"SharePoint Embedded search failed ({ex.Kind}).", ex);
-            return await RefreshStateCoreAsync(GetEmbeddedErrorStatus(ex), originalInput, cancellationToken).ConfigureAwait(false);
+            return await RefreshStateCoreAsync(GetEmbeddedErrorStatus(ex), originalInput, cancellationToken, isError: true).ConfigureAwait(false);
         }
         finally
         {
@@ -2218,7 +2228,7 @@ internal sealed class ContextRelayHost : IDisposable
             var hadEmbeddedResults = lastSearchRoute?.Target == RouteTarget.SharePointEmbedded ||
                 currentSearchResults.Any(item => item.Source == ContextSource.SharePointEmbedded);
             StripEmbeddedResults();
-            await RefreshStateCoreAsync(hadEmbeddedResults ? statusMessage : state.StatusMessage, GetDraftQueryText(), CancellationToken.None).ConfigureAwait(false);
+            await RefreshStateCoreAsync(hadEmbeddedResults ? statusMessage : state.StatusMessage, GetDraftQueryText(), CancellationToken.None, isError: !hadEmbeddedResults && state.IsStatusError).ConfigureAwait(false);
         }
         finally
         {
@@ -3153,7 +3163,7 @@ internal sealed class ContextRelayHost : IDisposable
         {
             try
             {
-                await RefreshStateAsync(state.StatusMessage).ConfigureAwait(false);
+                await RefreshStateAsync(state.StatusMessage, state.IsStatusError).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
