@@ -7,7 +7,7 @@
 - Status: accepted
 - Owner: unknown
 - Created: 2026-10-25
-- Last updated: 2026-10-25
+- Last updated: 2026-12-28
 - Documentation approval: approved (2026-10-25, user approval at the #224 design gate)
 - Tracking: [Issue #223](https://github.com/kkamegawa/ContextRelayVS/issues/223), [Issue #225](https://github.com/kkamegawa/ContextRelayVS/issues/225)
 - Related records: [Shared-session schema](../shared-session-schema.md), [ADR 0001](0001-sharepoint-embedded-retrieval.md)
@@ -15,9 +15,9 @@
 ## Context and Requirements
 
 - Pinned Embedded snippets need a new `source` value. The schema document says `source` is a closed set and that a new source requires a `schemaVersion` bump.
-- Verified implementation today:
+- Implementation at the time of the version 2 decision:
   - `SharedStoreOptions.CurrentSchemaVersion` is 1 and is shared by every store file.
-  - `FileSystemSharedSessionStore` quarantines and resets a file whose `schemaVersion` differs.
+  - `FileSystemSharedSessionStore` quarantines and resets data files with a different `schemaVersion`.
   - `SharedSnippetRepository` already writes `onenote`, `planner` and `todo`. Commit `bbc2223` added them without a bump, and the schema document still lists only six values.
   - The tool window parses stored values with `Enum.TryParse<ContextSource>`, which cannot parse a hyphenated value and would silently fall back to the default member.
 - The VS Code extension stores snippets in `workspaceState` and does not use the shared store yet (S1), so a bump does not affect it today.
@@ -36,14 +36,14 @@
 
 - Add `sharepoint-embedded` to the `source` set and raise `schemaVersion` to 2.
 - Correct the documented `source` set to the values already written: `mail`, `teams`, `sharepoint`, `onedrive`, `connectors`, `onenote`, `planner`, `todo`, `sharepoint-embedded` and `chat`.
-- Do not ship a migration. Every store file written with version 1 is quarantined and reset once, by the existing corruption handling.
+- Do not ship a migration. Version 2 quarantines and resets each version 1 data file (`snippets.json`, `chat-history.json`, `handoff-index.json`) on first access. The next store write updates `schema.json` in place without a quarantine copy.
 - Embedded snippet metadata uses `sourceName`, `containerTypeId`, `extracts` (an array of `{text, relevanceScore?}`), `sensitivityLabelDisplayName` and `sensitivityLabelId`. The first two keep the upstream names.
 - Readers map `sharepoint-embedded` to the Embedded source explicitly instead of relying on enum name parsing.
 
 ## Consequences and Review Triggers
 
-- Users lose existing pins, chat history and handoff pointers once. The release notes state this.
-- A released version 1 extension and a version 2 build quarantine each other's files. Settings and the shared store are shared by the Experimental Instance and normal Visual Studio, so the validation guide tells testers to disable the released extension.
+- Users lose existing pins, chat history and handoff pointers once. Document this reset in the release notes.
+- A released version 1 extension and a version 2 build quarantine each other’s data files. The Experimental Instance and normal Visual Studio share settings and the store, so disable the released extension during validation.
 - When the VS Code extension adopts the shared store, it starts at version 2 with this source set.
 - Reconsider before any public release that must keep user data: a later bump then needs a migration routine.
 
@@ -60,3 +60,4 @@ This record uses approved in-place updates rather than append-only replacement A
 | Date | Previous decision summary | New decision summary | Reason | Source IDs | Approval reference |
 |------|---------------------------|----------------------|--------|------------|--------------------|
 | 2026-10-25 | Initial proposal | Schema version 2 with `sharepoint-embedded`, no migration | New closed-set source value; user reconfirmed the bump | S1 | User approval, 2026-10-25 (#224) |
+| 2026-12-28 | Reset described for all files | Only data files are quarantined. Store writes refresh metadata. | Clarify existing behavior without changing the schema | `FileSystemSharedSessionStore` (#225) | Review follow-up for #224, approved in this conversation |

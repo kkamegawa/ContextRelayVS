@@ -182,13 +182,13 @@ See [`shared-session-schema.md`](shared-session-schema.md) for the authoritative
 - Scope: **data only** (snippets, chat history, handoff-document pointers). No tokens, no raw Graph responses.
 - Storage root: `%LocalAppData%\ContextRelay\shared\` on Windows (macOS/Linux paths in the VS Code side only).
 - Files: `snippets.json`, `chat-history.json`, `handoff-index.json`, `schema.json`.
-- Writes use atomic rename + OS file lock. Reads are non-blocking; corrupt files are quarantined to `.bak.<timestamp>`.
+- Writes use atomic rename and an OS file lock. Normal reads are lock-free. Recovery rechecks the data file under the lock before copying it to `.bak.<timestamp>` and resetting it.
 - `FileSystemWatcher` (VS) / `fs.watch` (VS Code) pushes changes across processes with a 200 ms debounce.
 - Conflict policy: last-writer-wins with `id` + `updatedAt`. Deletes are tombstoned for 7 days.
 - VS Code adoption is tracked separately. Import legacy snippets once per workspace as described in the shared-session schema (§14).
 - Every shared-store mutation also refreshes `schema.json`, and writers preserve unknown top-level fields so future additive schema changes are not stripped accidentally.
 - `handoff-index.json` values are canonicalized on write: `workspaceRoot` is normalized to native path form, and document paths use `/` separators.
-- Schema version 2 adds the `sharepoint-embedded` snippet source. The version is shared by every store file, so version 1 files are quarantined and reset once; there is no migration. Readers map `sharepoint-embedded` explicitly instead of parsing enum names. See [ADR 0002](adr/0002-shared-store-schema-v2.md).
+- Schema version 2 adds the `sharepoint-embedded` snippet source. Version 1 pins, chat history and the handoff index are quarantined and reset once without migration. The next store write refreshes `schema.json` without quarantining it. Readers map `sharepoint-embedded` explicitly instead of parsing enum names. See [ADR 0002](adr/0002-shared-store-schema-v2.md).
 - The shared store and `settings.json` are shared by the Experimental Instance and regular Visual Studio regardless of root suffix, so validation runs with the released extension disabled.
 
 ## 12. Logging
