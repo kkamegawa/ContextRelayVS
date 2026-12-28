@@ -61,8 +61,10 @@
          IncludeOutputGroupsInVSIX is empty to ensure the SDK does not try to materialize
          net48 outputs via |...| token paths (that produces the "%CurrentProject%" failure
          seen for Microsoft.VisualStudio.Copilot.Testing.UI in v18). Payload injection is
-         performed AFTER CreateVsixContainer by PatchVsixForInProcPackage. -->
-    <ProjectReference Include="..\ContextRelay.VSExtension.Package\ContextRelay.VSExtension.Package.csproj" SetTargetFramework="TargetFramework=net48" SkipGetTargetFrameworkProperties="true">
+         performed AFTER CreateVsixContainer by PatchVsixForInProcPackage. The package owns its net48
+         TargetFramework. Remove the caller's net10 global property so a solution-level build and this
+         dependency build use the same global-property set and MSBuild can de-duplicate the project. -->
+    <ProjectReference Include="..\ContextRelay.VSExtension.Package\ContextRelay.VSExtension.Package.csproj" GlobalPropertiesToRemove="TargetFramework" SkipGetTargetFrameworkProperties="true">
       <Name>ContextRelay.VSExtension.Package</Name>
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
       <IncludeOutputGroupsInVSIX></IncludeOutputGroupsInVSIX>
