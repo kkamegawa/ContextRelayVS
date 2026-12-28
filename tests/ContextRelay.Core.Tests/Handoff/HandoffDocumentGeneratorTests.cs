@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -53,7 +53,9 @@ public sealed class HandoffDocumentGeneratorTests : IDisposable
 
         Assert.Equal(Path.Combine(workspaceRoot, ".contextrelay"), result.OutputDirectory);
         Assert.Equal(4, result.WrittenFiles.Count);
-        Assert.Contains("## Update (2026-04-19T14:15:00Z)", await File.ReadAllTextAsync(result.PlanPath, cancellationToken));
+        var plan = await File.ReadAllTextAsync(result.PlanPath, cancellationToken);
+        Assert.Contains("## Update (2026-04-19T14:15:00Z)", plan);
+        Assert.Contains("**Architecture** (sharepoint) — Important design note...", plan);
         Assert.Contains("### Saved Handoff Excerpts", await File.ReadAllTextAsync(result.HandoffPath!, cancellationToken));
 
         var index = await store.GetHandoffIndexAsync(cancellationToken);

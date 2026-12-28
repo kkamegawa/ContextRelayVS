@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Net;
 using System.Net.Http;
 using System.Text;
@@ -122,6 +122,56 @@ public sealed class EmbeddedSearchServiceTests
         Assert.True(outcome.IsStale);
         Assert.Empty(outcome.Items);
         Assert.Equal(0, service.CachedEntryCount);
+    }
+
+    [Fact]
+    public async Task TryPublishIfCurrent_SerializesPublicationWithInvalidation()
+    {
+        var service = CreateService(new CountingHttpMessageHandler());
+        var generation = service.Generation;
+        using var publishEntered = new ManualResetEventSlim();
+        using var releasePublish = new ManualResetEventSlim();
+        using var invalidationStarted = new ManualResetEventSlim();
+        using var invalidationCompleted = new ManualResetEventSlim();
+        var published = false;
+
+        var publication = Task.Run(() => service.TryPublishIfCurrent(generation, () =>
+        {
+            publishEntered.Set();
+            if (!releasePublish.Wait(TimeSpan.FromSeconds(5)))
+            {
+                throw new TimeoutException("The test did not release the publication callback.");
+            }
+
+            published = true;
+        }));
+
+        try
+        {
+            Assert.True(publishEntered.Wait(TimeSpan.FromSeconds(5)));
+            var invalidation = Task.Run(() =>
+            {
+                invalidationStarted.Set();
+                service.Invalidate();
+                invalidationCompleted.Set();
+            });
+
+            Assert.True(invalidationStarted.Wait(TimeSpan.FromSeconds(5)));
+            Assert.False(invalidationCompleted.Wait(TimeSpan.FromMilliseconds(100)));
+
+            releasePublish.Set();
+            Assert.True(await publication);
+            await invalidation;
+
+            Assert.True(published);
+            Assert.False(service.TryPublishIfCurrent(
+                generation,
+                () => throw new InvalidOperationException("Stale results must not publish.")));
+        }
+        finally
+        {
+            releasePublish.Set();
+        }
     }
 
     [Fact]

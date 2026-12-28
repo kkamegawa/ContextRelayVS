@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -89,13 +89,36 @@ public sealed class EmbeddedSearchService
 
     public bool IsCurrent(long requestGeneration) => Generation == requestGeneration;
 
+    /// <summary>
+    /// Runs a synchronous publication action only while its request generation is current.
+    /// The action and invalidation share the cache lock, so invalidation cannot occur between
+    /// the generation check and publication.
+    /// </summary>
+    public bool TryPublishIfCurrent(long requestGeneration, Action publish)
+    {
+        if (publish is null)
+        {
+            throw new ArgumentNullException(nameof(publish));
+        }
+
+        lock (cacheLock)
+        {
+            if (!IsCurrent(requestGeneration))
+            {
+                return false;
+            }
+
+            publish();
+            return true;
+        }
+    }
+
     /// <summary>Drops cached results and makes every in-flight request stale.</summary>
     public void Invalidate()
     {
-        Interlocked.Increment(ref generation);
         lock (cacheLock)
         {
-            cache.Clear();
+            InvalidateLocked();
         }
     }
 
@@ -120,9 +143,9 @@ public sealed class EmbeddedSearchService
             }
 
             lastAccountKey = normalized;
+            InvalidateLocked();
         }
 
-        Invalidate();
         return true;
     }
 
@@ -198,6 +221,12 @@ public sealed class EmbeddedSearchService
                 MaxEntries = Math.Max(1, maxEntries)
             },
             clock);
+    }
+
+    private void InvalidateLocked()
+    {
+        Interlocked.Increment(ref generation);
+        cache.Clear();
     }
 
     private ContextItem[] CloneItems(IEnumerable<ContextItem> items, bool cacheHit)

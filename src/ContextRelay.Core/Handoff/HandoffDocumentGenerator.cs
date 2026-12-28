@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -48,7 +48,7 @@ public sealed class HandoffDocumentGenerator : IHandoffDocumentGenerator
         {
             foreach (var snippet in context.Snippets)
             {
-                builder.AppendLine($"- **{snippet.Name}** ({EmbeddedSnippetMetadata.DescribeSource(snippet)}) —{TruncateSnippet(snippet.Snippet)}...");
+                builder.AppendLine($"- **{snippet.Name}** ({EmbeddedSnippetMetadata.DescribeSource(snippet)}) — {TruncateSnippet(snippet.Snippet)}...");
             }
         }
         else
