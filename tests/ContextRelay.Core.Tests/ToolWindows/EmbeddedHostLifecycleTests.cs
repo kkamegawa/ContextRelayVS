@@ -188,6 +188,29 @@ public sealed class EmbeddedHostLifecycleTests
     }
 
     [Fact]
+    public async Task SettingsChange_DropsAnEmptyEmbeddedSearchAndItsSummary()
+    {
+        using var fixture = new HostFixture();
+        fixture.Handler.ReturnEmpty = true;
+        fixture.Auth.Release.TrySetResult(true);
+
+        var searched = await fixture.SubmitAsync("/embedded renewal");
+
+        Assert.Empty(Results(searched));
+        Assert.NotNull(fixture.GetField("lastSearchRoute"));
+        var previousSummary = Assert.IsType<string>(searched.GetType().GetProperty("SearchSummary")!.GetValue(searched));
+        Assert.Contains("No sources returned results", previousSummary, StringComparison.Ordinal);
+
+        await (Task)fixture.Invoke("RemoveEmbeddedResultsAsync", "discarded")!;
+        var state = fixture.GetField("state")!;
+
+        Assert.Null(fixture.GetField("lastSearchRoute"));
+        Assert.Null(fixture.GetField("lastSearchSummary"));
+        Assert.Equal(string.Empty, state.GetType().GetProperty("SearchSummary")!.GetValue(state));
+        Assert.Equal("discarded", Status(state));
+    }
+
+    [Fact]
     public async Task ClearCacheWhileInFlight_DiscardsTheLateResponse()
     {
         using var fixture = new HostFixture();
@@ -454,6 +477,7 @@ public sealed class EmbeddedHostLifecycleTests
     private sealed class CountingHandler : HttpMessageHandler
     {
         public int CallCount { get; private set; }
+        public bool ReturnEmpty { get; set; }
         public TaskCompletionSource<bool> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<bool>? Hold { get; set; }
 
@@ -464,7 +488,12 @@ public sealed class EmbeddedHostLifecycleTests
             if (Hold is not null) await Hold.Task.WaitAsync(cancellationToken);
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StringContent("{\"retrievalHits\":[{\"webUrl\":\"https://example.test/document\",\"extracts\":[{\"text\":\"embedded-only-extract\"}],\"resourceMetadata\":{\"title\":\"sample\"}}]}", Encoding.UTF8, "application/json")
+                Content = new StringContent(
+                    ReturnEmpty
+                        ? "{\"retrievalHits\":[]}"
+                        : "{\"retrievalHits\":[{\"webUrl\":\"https://example.test/document\",\"extracts\":[{\"text\":\"embedded-only-extract\"}],\"resourceMetadata\":{\"title\":\"sample\"}}]}",
+                    Encoding.UTF8,
+                    "application/json")
             };
         }
     }

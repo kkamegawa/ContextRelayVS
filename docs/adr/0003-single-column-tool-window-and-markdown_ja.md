@@ -7,7 +7,7 @@
 - 状態: 承認
 - 担当者: 不明
 - 作成日: 2026-10-25
-- 最終更新日: 2026-12-06
+- 最終更新日: 2026-12-28
 - 文書の承認: 承認済み（2026-10-25、#224 の設計ゲートでユーザーが承認）
 - 追跡: [Issue #223](https://github.com/kkamegawa/ContextRelayVS/issues/223)、[Issue #226](https://github.com/kkamegawa/ContextRelayVS/issues/226)
 - 関連記録: [設計計画 §4](../plan.md#4-ui)、[ADR 0001](0001-sharepoint-embedded-retrieval_ja.md)
