@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
@@ -183,6 +183,43 @@ public sealed class EmbeddedHostLifecycleTests
     }
 
     [Fact]
+    public async Task ClearCacheDuringAuthentication_DoesNotStartRetrievalAfterAuthentication()
+    {
+        using var fixture = new HostFixture();
+        var pending = fixture.SubmitAsync("/embedded renewal");
+        await fixture.Auth.Started.Task.WaitAsync(TestContext.Current.CancellationToken);
+
+        var clear = fixture.InvokeAsync("ClearCacheAsync", TestContext.Current.CancellationToken);
+        fixture.Auth.Release.TrySetResult(true);
+        var searched = await pending;
+        await clear;
+
+        Assert.Empty(Results(searched));
+        Assert.Contains("discard", Status(searched), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, fixture.Handler.CallCount);
+        Assert.Equal(0, fixture.Service.CachedEntryCount);
+    }
+
+    [Fact]
+    public async Task SettingsInvalidatedDuringAuthentication_DoesNotStartRetrievalAfterAuthentication()
+    {
+        using var fixture = new HostFixture();
+        Assert.False((bool)fixture.Invoke("ObserveEmbeddedSettings", fixture.Settings)!);
+        var pending = fixture.SubmitAsync("/embedded renewal");
+        await fixture.Auth.Started.Task.WaitAsync(TestContext.Current.CancellationToken);
+
+        fixture.Settings.EmbeddedSources[0].Name = "Renamed";
+        Assert.True((bool)fixture.Invoke("ObserveEmbeddedSettings", fixture.Settings)!);
+        fixture.Auth.Release.TrySetResult(true);
+        var searched = await pending;
+
+        Assert.Empty(Results(searched));
+        Assert.Contains("discard", Status(searched), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, fixture.Handler.CallCount);
+        Assert.Equal(0, fixture.Service.CachedEntryCount);
+    }
+
+    [Fact]
     public async Task WorkspaceSnapshot_NeverContainsEmbeddedResponses()
     {
         using var fixture = new HostFixture();
@@ -199,6 +236,38 @@ public sealed class EmbeddedHostLifecycleTests
         Assert.Contains("mail-only-title", snapshot, StringComparison.Ordinal);
         Assert.DoesNotContain("embedded-only-extract", snapshot, StringComparison.Ordinal);
         Assert.DoesNotContain("SharePointEmbedded", snapshot, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SelectingSecondSourceFromComposer_EnablesRetrievalWithoutSubmittingOnSelection()
+    {
+        using var fixture = new HostFixture();
+        const string SecondId = "22222222-3333-4444-5555-666666666666";
+        fixture.Settings.EmbeddedSources.Add(new EmbeddedSourceSettings
+        {
+            Name = "Finance", ContainerTypeId = SecondId, Enabled = true
+        });
+        var state = fixture.GetField("state")!;
+        var stateType = state.GetType();
+        stateType.GetProperty("IsEmbeddedActive")!.SetValue(state, true);
+        stateType.GetProperty("EmbeddedSources")!.SetValue(state, fixture.Settings.EmbeddedSources.ToArray());
+        using var composer = fixture.CreateComposer();
+        var type = composer.GetType();
+        type.GetMethod("ApplyState", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(composer, new[] { state });
+        type.GetProperty("QueryText")!.SetValue(composer, "/embedded renewal");
+        Assert.True((bool)type.GetProperty("IsEmbeddedSourceSelectorOpen")!.GetValue(composer)!);
+
+        var rows = (object[])type.GetProperty("EmbeddedSourceOptions")!.GetValue(composer)!;
+        var command = rows[1].GetType().GetProperty("SelectCommand")!.GetValue(rows[1])!;
+        var execute = Array.Find(command.GetType().GetMethods(),
+            method => method.Name == "ExecuteAsync" && method.GetParameters().Length == 3)!;
+        await (Task)execute.Invoke(command, new object?[] { null, null, TestContext.Current.CancellationToken })!;
+        Assert.Equal(SecondId, fixture.GetField("selectedEmbeddedContainerTypeId"));
+        Assert.False(fixture.Auth.Started.Task.IsCompleted);
+
+        fixture.Auth.Release.TrySetResult(true);
+        Assert.Single(Results(await fixture.SubmitAsync("/embedded renewal")));
+        Assert.Equal(1, fixture.Handler.CallCount);
     }
 
     private static string Status(object state) => Assert.IsType<string>(state.GetType().GetProperty("StatusMessage")!.GetValue(state));
@@ -269,6 +338,10 @@ public sealed class EmbeddedHostLifecycleTests
         public string SnapshotPath => Path.Combine(root, "workspace", ".vs", "ContextRelay", "cache.json");
 
         public void EnableWorkspace() => Package.SolutionRoot = Path.Combine(root, "workspace");
+
+        public IDisposable CreateComposer() => (IDisposable)Activator.CreateInstance(
+            hostType.Assembly.GetType("ContextRelay.VSExtension.ToolWindows.ContextRelayWindowViewModel", true)!,
+            new[] { host })!;
 
         public Task<object> SubmitAsync(string input) =>
             InvokeAsync("SubmitQueryAsync", input, null!, TestContext.Current.CancellationToken);
