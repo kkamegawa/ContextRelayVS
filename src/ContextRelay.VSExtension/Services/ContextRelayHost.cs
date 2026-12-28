@@ -2140,12 +2140,11 @@ internal sealed class ContextRelayHost : IDisposable
     /// <summary>Drops displayed Embedded results and their summary. Callers hold gate.</summary>
     private void StripEmbeddedResults()
     {
-        if (!currentSearchResults.Any(item => item.Source == ContextSource.SharePointEmbedded))
+        if (currentSearchResults.Any(item => item.Source == ContextSource.SharePointEmbedded))
         {
-            return;
+            currentSearchResults = currentSearchResults.Where(item => item.Source != ContextSource.SharePointEmbedded).ToArray();
         }
 
-        currentSearchResults = currentSearchResults.Where(item => item.Source != ContextSource.SharePointEmbedded).ToArray();
         if (lastSearchRoute?.Target == RouteTarget.SharePointEmbedded)
         {
             lastSearchRoute = null;
@@ -2157,7 +2156,8 @@ internal sealed class ContextRelayHost : IDisposable
     {
         await gate.ExecuteAsync(async () =>
         {
-            var hadEmbeddedResults = currentSearchResults.Any(item => item.Source == ContextSource.SharePointEmbedded);
+            var hadEmbeddedResults = lastSearchRoute?.Target == RouteTarget.SharePointEmbedded ||
+                currentSearchResults.Any(item => item.Source == ContextSource.SharePointEmbedded);
             StripEmbeddedResults();
             await RefreshStateCoreAsync(hadEmbeddedResults ? statusMessage : state.StatusMessage, GetDraftQueryText(), CancellationToken.None, isError: !hadEmbeddedResults && state.IsStatusError).ConfigureAwait(false);
         }, CancellationToken.None).ConfigureAwait(false);
