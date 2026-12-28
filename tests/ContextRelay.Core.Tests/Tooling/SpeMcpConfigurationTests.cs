@@ -47,7 +47,10 @@ public sealed class SpeMcpConfigurationTests
 
         Assert.Equal("node", server.GetProperty("command").GetString());
         Assert.Equal(new[] { "scripts/spe-mcp.cjs" }, ReadStrings(server.GetProperty("args")));
-        Assert.False(server.TryGetProperty("env", out _));
+        var environment = server.GetProperty("env");
+        var profile = Assert.Single(environment.EnumerateObject());
+        Assert.Equal("AZURE_CONFIG_DIR", profile.Name);
+        Assert.Equal("${AZURE_CONFIG_DIR:-}", profile.Value.GetString());
     }
 
     [Fact]
