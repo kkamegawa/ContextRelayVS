@@ -371,13 +371,25 @@ internal sealed class ContextRelayHost : IDisposable
         }, disposeCancellation.Token);
     }
 
-    public async Task<ContextRelayHostState> SubmitQueryAsync(
+    /// <summary>Captures the current Stop generation before the view model exposes its Stop action.</summary>
+    public int CaptureStopRequestEpoch() => Volatile.Read(ref stopRequestCount);
+
+    public Task<ContextRelayHostState> SubmitQueryAsync(
         string input,
         IClientContext? clientContext = null,
         CancellationToken cancellationToken = default)
     {
+        return SubmitQueryAtStopEpochAsync(input, clientContext, CaptureStopRequestEpoch(), cancellationToken);
+    }
+
+    /// <summary>Submits a query using the Stop generation captured before the Stop action became visible.</summary>
+    public async Task<ContextRelayHostState> SubmitQueryAtStopEpochAsync(
+        string input,
+        IClientContext? clientContext,
+        int stopRequestsAtSubmission,
+        CancellationToken cancellationToken = default)
+    {
         RouteTarget? submittedRoute = null;
-        var stopRequestsAtSubmission = Volatile.Read(ref stopRequestCount);
         return await gate.ExecuteAsync<ContextRelayHostState>(async () =>
         {
             try

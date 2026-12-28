@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Reflection;
@@ -132,6 +134,52 @@ public sealed class EmbeddedHostLifecycleTests
 
         // The earlier Stop must not cancel the next submission.
         Assert.Single(Results(await fixture.SubmitAsync("/embedded renewal")));
+    }
+
+    [Fact]
+    public async Task StopAfterViewModelExposesStop_CancelsBeforeHostSubmissionAndDoesNotAffectNext()
+    {
+        using var fixture = new HostFixture();
+        fixture.Auth.Release.TrySetResult(true);
+        using var viewModel = fixture.CreateComposer();
+        var viewModelType = viewModel.GetType();
+        viewModelType.GetField("queryText", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(viewModel, "/embedded renewal");
+
+        var command = viewModelType.GetProperty("SearchCommand")!.GetValue(viewModel)!;
+        var execute = command.GetType().GetMethods()
+            .Single(method => method.Name == "ExecuteAsync" && method.GetParameters().Length == 3);
+        var primaryText = viewModelType.GetProperty("PrimaryActionButtonText")!;
+        var stopText = Assert.IsType<string>(viewModelType.GetProperty("StopGenerationButtonText")!.GetValue(viewModel));
+        var searchText = Assert.IsType<string>(viewModelType.GetProperty("SearchButtonText")!.GetValue(viewModel));
+        Assert.False(string.IsNullOrWhiteSpace(stopText));
+        Assert.NotEqual(searchText, stopText);
+        var stopIssued = false;
+        var notifyPropertyChanged = Assert.IsAssignableFrom<INotifyPropertyChanged>(viewModel);
+        notifyPropertyChanged.PropertyChanged += (_, args) =>
+        {
+            if (!stopIssued && args.PropertyName == "PrimaryActionButtonText" && Equals(primaryText.GetValue(viewModel), stopText))
+            {
+                stopIssued = true;
+                var stop = (Task)execute.Invoke(command, new object?[] { null, null, TestContext.Current.CancellationToken })!;
+                Assert.True(stop.IsCompletedSuccessfully);
+            }
+        };
+
+        var submission = (Task)execute.Invoke(command, new object?[] { null, null, TestContext.Current.CancellationToken })!;
+        await submission.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        Assert.True(stopIssued);
+        Assert.False(fixture.Auth.Started.Task.IsCompleted);
+        Assert.Equal(0, fixture.Handler.CallCount);
+        Assert.Contains("stopp", Status(fixture.GetField("state")!), StringComparison.OrdinalIgnoreCase);
+
+        // The captured Stop epoch is per submission, so the prior Stop does not block the next request.
+        var nextSubmission = (Task)execute.Invoke(command, new object?[] { null, null, TestContext.Current.CancellationToken })!;
+        await nextSubmission.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        Assert.True(fixture.Auth.Started.Task.IsCompleted);
+        Assert.Equal(1, fixture.Handler.CallCount);
     }
 
     [Fact]
