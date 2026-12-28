@@ -30,6 +30,7 @@ public sealed class ExtensionHostConfigurationTests
         var manifestText = File.ReadAllText(extensionManifestPath);
         using var document = JsonDocument.Parse(manifestText);
         var services = document.RootElement.GetProperty("services").EnumerateArray().ToArray();
+        var commandSets = document.RootElement.GetProperty("commandSets").EnumerateArray().ToArray();
         var toolWindows = document.RootElement.GetProperty("toolWindows").EnumerateArray().ToArray();
         var controlPlacements = document.RootElement.GetProperty("controlPlacements").EnumerateArray().ToArray();
 
@@ -41,20 +42,21 @@ public sealed class ExtensionHostConfigurationTests
             Path.Combine(Path.GetDirectoryName(extensionAssemblyPath)!, ".vsextension", "string-resources.json")).Keys;
         Assert.Equal(resourceKeys.OrderBy(key => key, StringComparer.Ordinal), manifestTokens);
         Assert.NotEmpty(services);
-        Assert.Contains(
-            services,
-            service => service.GetProperty("name").GetString() == "ContextRelay.VSExtension.ContextRelayExtensionCommandSet");
-        Assert.Contains(
-            services,
-            service => service.GetProperty("name").GetString() == "ContextRelay.VSExtension.GeneratedToolWindowProvider");
+        var commandSet = Assert.Single(commandSets,
+            set => set.GetProperty("name").GetString() == "ContextRelay.VSExtension.ContextRelayExtension");
+        var commandMoniker = commandSet.GetProperty("serviceMoniker");
+        Assert.Contains(services, service =>
+            service.GetProperty("name").GetString() == commandMoniker.GetProperty("name").GetString()
+            && service.GetProperty("version").GetString() == commandMoniker.GetProperty("version").GetString());
         Assert.All(
             services,
             service => Assert.False(
                 service.GetProperty("allowHostingInProcess").GetBoolean(),
-                $"Service '{service.GetProperty("name").GetString()}' must remain out-of-process so devenv.exe does not try to load the net8 extension assembly in-process."));
-        Assert.Contains(
-            toolWindows,
-            toolWindow => toolWindow.GetProperty("identifier").GetString() == "ContextRelay.VSExtension.ToolWindows.ContextRelayToolWindowDef");
+                $"Service '{service.GetProperty("name").GetString()}' must remain out-of-process so devenv.exe does not try to load the .NET 10 extension assembly in-process."));
+        var toolWindow = Assert.Single(toolWindows,
+            window => window.GetProperty("identifier").GetString() == "ContextRelay.VSExtension.ToolWindows.ContextRelayToolWindowDef");
+        Assert.Contains(services, service =>
+            $"{service.GetProperty("name").GetString()};{service.GetProperty("version").GetString()}" == toolWindow.GetProperty("serviceMoniker").GetString());
         Assert.Contains(
             controlPlacements,
             placement => placement.GetProperty("controlName").GetString() == "ContextRelay.VSExtension.Commands.OpenWindowCommand");

@@ -13,9 +13,9 @@ internal sealed class ContextRelayExtension : Extension
 {
     public override ExtensionConfiguration ExtensionConfiguration => new()
     {
-        // PR #43 intentionally kept the net8 tool window provider out-of-process.
+        // PR #43 intentionally kept the tool window provider out-of-process.
         // The in-proc package is only for Options registration; letting devenv.exe try
-        // to activate the net8 main extension in-process reintroduces the System.Runtime
+        // to activate the .NET 10 main extension in-process reintroduces the System.Runtime
         // load failure seen in the ActivityLog.
         Metadata = new(
             // Keep this corrected extension identity stable going forward so Visual Studio

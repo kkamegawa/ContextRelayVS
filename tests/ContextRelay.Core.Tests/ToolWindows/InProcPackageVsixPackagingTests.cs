@@ -20,6 +20,56 @@ public sealed class InProcPackageVsixPackagingTests
     private const string VsxNamespace = "http://schemas.microsoft.com/developer/vsx-schema/2011";
 
     [Fact]
+    public void HybridProjectReference_UsesPackageFrameworkWithoutGlobalFrameworkOverride()
+    {
+        var repositoryRoot = FindRepositoryRoot();
+        var extensionProject = XDocument.Load(Path.Combine(
+            repositoryRoot, "src", "ContextRelay.VSExtension", "ContextRelay.VSExtension.csproj"));
+        var packageProject = XDocument.Load(Path.Combine(
+            repositoryRoot, "src", "ContextRelay.VSExtension.Package", "ContextRelay.VSExtension.Package.csproj"));
+
+        var packageFramework = packageProject.Root!
+            .Elements("PropertyGroup")
+            .Elements("TargetFramework")
+            .Single()
+            .Value;
+        Assert.Equal("net48", packageFramework);
+
+        var packageReference = extensionProject.Root!
+            .Elements("ItemGroup")
+            .Elements("ProjectReference")
+            .Single(reference => reference.Attribute("Include")?.Value.EndsWith(
+                "ContextRelay.VSExtension.Package.csproj",
+                StringComparison.OrdinalIgnoreCase) == true);
+
+        Assert.Null(packageReference.Attribute("SetTargetFramework"));
+        Assert.Equal("TargetFramework", packageReference.Attribute("GlobalPropertiesToRemove")?.Value);
+        Assert.Equal("true", packageReference.Attribute("SkipGetTargetFrameworkProperties")?.Value);
+        Assert.Equal("false", packageReference.Element("ReferenceOutputAssembly")?.Value);
+        Assert.Equal(string.Empty, packageReference.Element("IncludeOutputGroupsInVSIX")?.Value);
+    }
+
+    [Fact]
+    public void BuiltVsix_RegistersBothLegacyOptionsPagesWithReadableNames()
+    {
+        var vsixPath = BuiltExtensionArtifactLocator.ResolveExtensionArtifactPath("ContextRelay.VSExtension.vsix");
+
+        using var archive = ZipFile.OpenRead(vsixPath);
+        var entry = archive.GetEntry("ContextRelay.VSExtension.Package.pkgdef");
+        Assert.True(entry is not null, "Built VSIX is missing required entry 'ContextRelay.VSExtension.Package.pkgdef'.");
+
+        string pkgdef;
+        using (var stream = entry!.Open())
+        using (var reader = new StreamReader(stream))
+        {
+            pkgdef = reader.ReadToEnd();
+        }
+
+        AssertOptionPageRegistration(pkgdef, "General");
+        AssertOptionPageRegistration(pkgdef, "SharePoint Embedded");
+    }
+
+    [Fact]
     public void BuiltVsix_ContainsInProcPackagePayloadAndHybridManifest()
     {
         var vsixPath = BuiltExtensionArtifactLocator.ResolveExtensionArtifactPath("ContextRelay.VSExtension.vsix");
@@ -149,5 +199,28 @@ public sealed class InProcPackageVsixPackagingTests
     {
         var entry = archive.GetEntry(entryName);
         Assert.True(entry is not null, $"Built VSIX is missing required entry '{entryName}'.");
+    }
+
+    private static string FindRepositoryRoot()
+    {
+        var current = new DirectoryInfo(AppContext.BaseDirectory);
+        while (current is not null && !File.Exists(Path.Combine(current.FullName, "ContextRelayVS.sln")))
+        {
+            current = current.Parent;
+        }
+
+        return current?.FullName ?? throw new DirectoryNotFoundException("Repository root was not found.");
+    }
+
+    private static void AssertOptionPageRegistration(string pkgdef, string pageName)
+    {
+        var escapedPageName = Regex.Escape(pageName);
+        var section = Regex.Match(
+            pkgdef,
+            @"(?ms)^\[\$RootKey\$\\ToolsOptionsPages\\ContextRelay\\" + escapedPageName + @"\]\r?\n(.*?)(?=^\[|\z)");
+
+        Assert.True(section.Success, $"Packaged pkgdef is missing the ContextRelay\\{pageName} options page registration.");
+        Assert.Matches(new Regex(@"(?m)^@=""" + escapedPageName + @"""(?=\r?$)"), section.Groups[1].Value);
+        Assert.Matches(new Regex(@"(?m)^""IsInUnifiedSettings""=dword:00000000(?=\r?$)"), section.Groups[1].Value);
     }
 }

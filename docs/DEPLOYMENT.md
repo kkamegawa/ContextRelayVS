@@ -4,43 +4,37 @@
 - ✅ VSIX build: Complete and ready (`ContextRelay.VSExtension.vsix` - 139.43 MB)
 - ✅ Settings implementation: JSON-based, fully functional
 - ✅ In-proc package: Registered as a legacy Tools > Options page
-- ✅ Architecture: Hybrid (out-of-proc net8.0 + in-proc net48)
+- ✅ Architecture: Hybrid (out-of-proc net10.0 + in-proc net48)
 
 ## Deployment Target
-- Visual Studio 2026 Insider (18.x)
-- Visual Studio 2022 Enterprise (17.9+)
+- Visual Studio 2026 (18.12 or later)
 - Both amd64 and arm64 architectures supported
 
 ## Pre-Installation Checklist
-- [ ] Visual Studio 2026 Insider or 2022 Enterprise is installed
-- [ ] VSIX file location: `src\ContextRelay.VSExtension\bin\Debug\net8.0-windows10.0.22621.0\ContextRelay.VSExtension.vsix` (relative to repo root)
+- [ ] Visual Studio 2026 18.12 or later is installed
+- [ ] VSIX file location: `src\ContextRelay.VSExtension\bin\Debug\net10.0-windows10.0.22621.0\ContextRelay.VSExtension.vsix` (relative to repo root)
 - [ ] Settings file exists: `%AppData%\ContextRelay\settings.json` (auto-created on first load)
 - [ ] No previous ContextRelay extension is installed
 
 ## Installation Methods
 
 ### Method 1: Experimental Instance (Development/Testing)
-Recommended for internal testing and validation.
+Recommended for internal testing and validation. Replace `<vs-install-dir>` with the Visual Studio 2026 installation directory, `<vs-instance-id>` with the corresponding Visual Studio instance ID reported by vswhere, and `<repo-root>` with the repository root. The Exp suffix targets the experimental profile; omitting it targets the main instance.
 
 ```powershell
-# Visual Studio 2026 Insider
-& 'C:\Program Files\Microsoft Visual Studio\18\Insiders\Common7\IDE\devenv.exe' `
-  /rootsuffix Exp `
-  /Install '<repo-root>\src\ContextRelay.VSExtension\bin\Debug\net8.0-windows10.0.22621.0\ContextRelay.VSExtension.vsix'
+# Visual Studio 2026
+& '<vs-install-dir>\Common7\IDE\VSIXInstaller.exe' '/instanceIds:<vs-instance-id>' /rootSuffix:Exp `
+  '<repo-root>\src\ContextRelay.VSExtension\bin\Debug\net10.0-windows10.0.22621.0\ContextRelay.VSExtension.vsix'
 
-# Visual Studio 2022 Enterprise (if available)
-& 'C:\Program Files\Microsoft Visual Studio\2022\Enterprise\Common7\IDE\devenv.exe' `
-  /rootsuffix Exp `
-  /Install '<repo-root>\src\ContextRelay.VSExtension\bin\Debug\net8.0-windows10.0.22621.0\ContextRelay.VSExtension.vsix'
 ```
 
 ### Method 2: Main Instance
 For production or direct validation in the main VS instance.
 
 ```powershell
-# Visual Studio 2026 Insider
-& 'C:\Program Files\Microsoft Visual Studio\18\Insiders\Common7\IDE\devenv.exe' `
-  /Install '<repo-root>\src\ContextRelay.VSExtension\bin\Debug\net8.0-windows10.0.22621.0\ContextRelay.VSExtension.vsix'
+# Visual Studio 2026
+& '<vs-install-dir>\Common7\IDE\VSIXInstaller.exe' '/instanceIds:<vs-instance-id>' `
+  '<repo-root>\src\ContextRelay.VSExtension\bin\Debug\net10.0-windows10.0.22621.0\ContextRelay.VSExtension.vsix'
 ```
 
 ### Method 3: Extension Manager (GUI)
@@ -131,12 +125,12 @@ Get-Content $log | Select-String -Pattern "ContextRelay|Package|Error" | Select-
 
 **Resolution**:
 ```powershell
-# Uninstall from main instance
-& 'C:\Program Files\Microsoft Visual Studio\18\Insiders\Common7\IDE\devenv.exe' /Uninstall-Extension ContextRelay.VSExtension
+# Uninstall from the selected instance
+& '<vs-install-dir>\Common7\IDE\VSIXInstaller.exe' '/instanceIds:<vs-instance-id>' '/uninstall:ContextRelayVS.KazushiKamegawa.d0dd4dd5-7d88-4b80-8d4d-9dd18fa4cf11'
 
 # Reinstall
-& 'C:\Program Files\Microsoft Visual Studio\18\Insiders\Common7\IDE\devenv.exe' `
-  /Install '<repo-root>\src\ContextRelay.VSExtension\bin\Debug\net8.0-windows10.0.22621.0\ContextRelay.VSExtension.vsix'
+& '<vs-install-dir>\Common7\IDE\VSIXInstaller.exe' '/instanceIds:<vs-instance-id>' `
+  '<repo-root>\src\ContextRelay.VSExtension\bin\Debug\net10.0-windows10.0.22621.0\ContextRelay.VSExtension.vsix'
 ```
 
 ### Issue: Settings Changes Are Not Saved
@@ -184,14 +178,11 @@ Remove-Item "$env:APPDATA\ContextRelay\settings.json"
 
 **Resolution**:
 ```powershell
-# Close all VS instances
-Get-Process devenv | Stop-Process -Force
+# Close the selected Visual Studio instance normally before continuing.
 
-# Clean temp files
-Remove-Item "$env:LOCALAPPDATA\Microsoft\VisualStudio\*\ComponentModelCache" -Recurse -Force -ErrorAction SilentlyContinue
-
-# Restart installation
-& 'C:\Program Files\Microsoft Visual Studio\18\Insiders\Common7\IDE\devenv.exe' /Repair
+# Retry installation for only the selected instance
+& '<vs-install-dir>\Common7\IDE\VSIXInstaller.exe' '/instanceIds:<vs-instance-id>' `
+  '<repo-root>\src\ContextRelay.VSExtension\bin\Debug\net10.0-windows10.0.22621.0\ContextRelay.VSExtension.vsix'
 ```
 
 ## Rollback Procedure
@@ -199,8 +190,8 @@ Remove-Item "$env:LOCALAPPDATA\Microsoft\VisualStudio\*\ComponentModelCache" -Re
 If the extension causes issues, uninstall using:
 
 ```powershell
-# Using devenv.exe
-& 'C:\Program Files\Microsoft Visual Studio\18\Insiders\Common7\IDE\devenv.exe' /Uninstall-Extension ContextRelay.VSExtension
+# Uninstall from the selected instance
+& '<vs-install-dir>\Common7\IDE\VSIXInstaller.exe' '/instanceIds:<vs-instance-id>' '/uninstall:ContextRelayVS.KazushiKamegawa.d0dd4dd5-7d88-4b80-8d4d-9dd18fa4cf11'
 
 # Or using Extension Manager
 # Tools > Extensions > Manage Extensions > Search "ContextRelay" > Uninstall > Restart
@@ -222,6 +213,6 @@ If the extension causes issues, uninstall using:
 
 ---
 
-**Last Updated**: 2024
-**Extension Version**: Hybrid Architecture (out-of-proc net8.0 + in-proc net48)
-**Supported Versions**: VS 2022 17.9+, VS 2026 Insider
+**Last Updated**: 2026-12-16
+**Extension Version**: Hybrid Architecture (out-of-proc net10.0 + in-proc net48)
+**Supported Versions**: Visual Studio 2026 18.12+

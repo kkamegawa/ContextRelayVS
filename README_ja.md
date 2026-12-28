@@ -1,6 +1,6 @@
 ﻿# ContextRelay for Visual Studio (日本語)
 
-ContextRelay for Visual Studio は、Visual Studio (2022 / 2026) 上で Microsoft 365 (Exchange Mail、Microsoft Teams、SharePoint、OneDrive) のコンテキストをツールウィンドウに表示する拡張機能です。VS Code 版 [ContextRelay](https://github.com/kkamegawa/ContextRelay) の機能仕様をそのまま Visual Studio に移植し、同一マシン上の VS Code 版とスニペット・チャット履歴・ハンドオフ文書パスを共有できます。
+ContextRelay for Visual Studio は、Visual Studio 2026 上で Microsoft 365 (Exchange Mail、Microsoft Teams、SharePoint、OneDrive) のコンテキストをツールウィンドウに表示する拡張機能です。VS Code 版 [ContextRelay](https://github.com/kkamegawa/ContextRelay) の機能仕様をそのまま Visual Studio に移植し、同一マシン上の VS Code 版とスニペット・チャット履歴・ハンドオフ文書パスを共有できます。
 
 > **現状**: 実装済みプレビューです。ローカルでインストール可能な VSIX をビルドでき、ローカライズ済みツールウィンドウ、スラッシュコマンド補完、結果アクション、`/connectors`、`/ask`、`/workiq` まで含む計画済みのリポジトリ内機能を備えています。Marketplace 公開前に Experimental Instance での手動検証が必要です。
 
@@ -42,9 +42,9 @@ ContextRelay for Visual Studio は、Visual Studio (2022 / 2026) 上で Microsof
 
 ## ビルドとパッケージング
 
-- Visual Studio 2022 17.8 以降、または Visual Studio 2026 (Insider 含む)
+- Visual Studio 2026 18.12 以降
 - .NET Framework 4.8 ランタイム (Visual Studio に同梱)
-- `dotnet test` を実行するマシンには .NET 10 SDK 以降が必要 (リポジトリの `global.json` が Microsoft.Testing.Platform ランナーを選択しているため)
+- .NET SDK 10.0.405 または互換性のある新しい 10.0 SDK。リポジトリの `global.json` が SDK と Microsoft.Testing.Platform ランナーを指定します
 - Microsoft 365 職場/学校アカウント (Microsoft Entra ID)。個人用 Microsoft アカウントは非対応
 - パブリック クライアント フローを有効化した Microsoft Entra アプリ登録、Microsoft Graph の委任アクセス許可、および `/workiq` 用の `WorkIQAgent.Ask` (任意)。設定手順は [docs/tenant_admin_quickstart.md](docs/tenant_admin_quickstart.md) を参照してください。
 
@@ -57,7 +57,7 @@ dotnet test tests\ContextRelay.Core.Tests\ContextRelay.Core.Tests.csproj -v mini
 生成される VSIX:
 
 ```text
-src\ContextRelay.VSExtension\bin\<Configuration>\net8.0-windows10.0.22621.0\ContextRelay.VSExtension.vsix
+src\ContextRelay.VSExtension\bin\<Configuration>\net10.0-windows10.0.22621.0\ContextRelay.VSExtension.vsix
 ```
 
 ## 手動検証
@@ -70,10 +70,10 @@ src\ContextRelay.VSExtension\bin\<Configuration>\net8.0-windows10.0.22621.0\Cont
 
 | レイヤ | プロジェクト | フレームワーク |
 |---|---|---|
-| VSIX / ツールウィンドウ / コマンド / オプション | `src/ContextRelay.VSExtension` | net8.0-windows10.0.22621.0 |
+| VSIX / ツールウィンドウ / コマンド / オプション | `src/ContextRelay.VSExtension` | net10.0-windows10.0.22621.0 |
 | ビジネスロジック (アダプタ / ルータ / キャッシュ / スニペット / ハンドオフ / 共有ストア / 認証) | `src/ContextRelay.Core` | netstandard2.0 |
-| WPF ビュー & ビューモデル (MVVM) | `src/ContextRelay.UI` | net8.0-windows |
-| 単体テスト | `tests/ContextRelay.Core.Tests` | net8.0 (xUnit) |
+| WPF ビュー & ビューモデル (MVVM) | `src/ContextRelay.UI` | net10.0-windows |
+| 単体テスト | `tests/ContextRelay.Core.Tests` | net10.0 (xUnit) |
 
 認証には **MSAL.NET** (`Microsoft.Identity.Client`) と Windows Account Manager (WAM) ブローカーを使用。トークンは DPAPI 暗号化された `MsalCacheHelper` でキャッシュします。
 
