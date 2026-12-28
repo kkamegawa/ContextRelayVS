@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
@@ -106,6 +106,14 @@ public sealed class SafeMarkdownParserTests
 
         Assert.Equal("Text with tags, `List<string>`, and `[literal]</b>`.", Assert.Single(blocks).Text);
         Assert.Empty(links);
+    }
+
+    [Fact]
+    public void Parse_StripsTagsSplitByEmphasisWithoutStrippingAdjacentCode()
+    {
+        var (blocks, _) = Parse("<b title=\"*x*\">one</b><br/>two `List<string>` and `<br>`.");
+
+        Assert.Equal("one\ntwo `List<string>` and `<br>`.", Assert.Single(blocks).Text);
     }
 
     [Fact]
